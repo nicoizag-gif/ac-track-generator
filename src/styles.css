@@ -69,3 +69,14 @@ h1.logo { margin: 0 0 10px; }
 h1.logo img { display: block; width: 100%; max-width: 300px; height: auto; }
 footer.brand { border-top: 1px solid #1d3a5c; margin-top: 16px; padding-top: 14px; text-align: center; }
 footer.brand img { width: 170px; height: auto; opacity: .9; }
+.gate { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; background: radial-gradient(ellipse at top, #16365a 0%, #0b1626 60%); }
+.gatecard { width: 100%; max-width: 380px; background: #102136; border: 1px solid #1d3a5c; border-radius: 12px; padding: 26px 24px 18px; display: grid; gap: 10px; box-shadow: 0 10px 40px rgba(0,0,0,.45); }
+.gatecard h2 { text-align: center; margin: 4px 0; }
+.gatelogo { width: 100%; height: auto; margin-bottom: 8px; }
+.gatebrand { width: 140px; height: auto; margin: 10px auto 0; opacity: .85; }
+.gatecard input { background: #081220; color: #e6f0fb; border: 1px solid #27507a; border-radius: 8px; padding: 11px 12px; font: inherit; font-size: 15px; }
+.gatecard input:focus { outline: 2px solid #42a5f5; border-color: transparent; }
+.gatecard button.primary { margin: 4px 0 0; padding: 11px; font-size: 15px; }
+.gatecard .link { justify-self: center; }
+.gateerr { color: #ffab91; margin: 0; text-align: center; }
+.gateok { color: #a5d6a7; margin: 0; text-align: center; }

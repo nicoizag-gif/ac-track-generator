@@ -35,30 +35,43 @@ interface Library {
   projects: Record<string, Project>;
 }
 
-function loadLibrary(): Library {
+// Cada cuenta tiene su propia biblioteca en este navegador
+let libKey = LIB;
+
+function loadLibrary(userId: string): Library {
+  libKey = `${LIB}:${userId}`;
   try {
-    const raw = localStorage.getItem(LIB);
+    const raw = localStorage.getItem(libKey);
     if (raw) {
       const lib = JSON.parse(raw) as Library;
       if (lib.projects?.[lib.current]) return lib;
     }
+    // la biblioteca de antes del login obligatorio se la queda la primera cuenta que entra
+    const owner = localStorage.getItem(`${LIB}:owner`);
+    const legacy = localStorage.getItem(LIB);
+    if (legacy && !owner) {
+      localStorage.setItem(`${LIB}:owner`, userId);
+      const lib = JSON.parse(legacy) as Library;
+      if (lib.projects?.[lib.current]) return lib;
+    }
+    if (!owner) {
+      localStorage.setItem(`${LIB}:owner`, userId);
+      const old = JSON.parse(localStorage.getItem(STORE) ?? "null") as Partial<Saved> | null;
+      if (old?.points?.length) {
+        const id = uid();
+        return { current: id, projects: { [id]: { ...old, id, updated: Date.now() } } };
+      }
+    }
   } catch {
     /* sin almacenamiento */
   }
-  // primera vez: migrar el circuito que estaba guardado antes
-  let old: Partial<Saved> = {};
-  try {
-    old = JSON.parse(localStorage.getItem(STORE) ?? "{}");
-  } catch {
-    /* nada */
-  }
   const id = uid();
-  return { current: id, projects: { [id]: { ...old, id, updated: Date.now() } } };
+  return { current: id, projects: { [id]: { id, name: "Mi circuito", points: [], deco: [], updated: Date.now() } } };
 }
 
 function saveLibrary(lib: Library) {
   try {
-    localStorage.setItem(LIB, JSON.stringify(lib));
+    localStorage.setItem(libKey, JSON.stringify(lib));
   } catch {
     /* sin almacenamiento */
   }
@@ -75,8 +88,8 @@ function timeAgo(t: number) {
 
 const segKey = (a: CtrlPoint, b: CtrlPoint) => `${a.lat.toFixed(6)},${a.lng.toFixed(6)}>${b.lat.toFixed(6)},${b.lng.toFixed(6)}`;
 
-export default function App() {
-  const initialLib = useMemo(loadLibrary, []);
+export default function App({ userId }: { userId: string }) {
+  const initialLib = useMemo(() => loadLibrary(userId), [userId]);
   const saved = initialLib.projects[initialLib.current];
   const [projId, setProjId] = useState(initialLib.current);
   const [projects, setProjects] = useState<Record<string, Project>>(initialLib.projects);
@@ -275,7 +288,7 @@ export default function App() {
   const synced = useRef<Record<string, number>>({});
   const syncing = useRef(false);
 
-  const TOMBS = "ac-trackgen-tombstones";
+  const TOMBS = `ac-trackgen-tombstones:${userId}`;
   const loadTombs = (): Record<string, number> => {
     try {
       return JSON.parse(localStorage.getItem(TOMBS) ?? "{}");
@@ -870,29 +883,6 @@ export default function App() {
           <img src={acLogo} alt="AC Track Generator by Río Uruguay Sim Racing" />
         </h1>
         <div className="account">
-          {!cloudCfg && (
-            <details>
-              <summary>👤 Cuenta (sincronizar entre dispositivos)</summary>
-              <p className="hint">Falta conectar el servidor (Supabase). Pegá la URL del proyecto y la clave pública "anon".</p>
-              <label className="row"><span>URL</span><input placeholder="https://xxxx.supabase.co" value={cfgDraft.url} onChange={(e) => setCfgDraft({ ...cfgDraft, url: e.target.value })} /></label>
-              <label className="row"><span>Clave anon</span><input value={cfgDraft.anonKey} onChange={(e) => setCfgDraft({ ...cfgDraft, anonKey: e.target.value })} /></label>
-              <button onClick={saveServer}>Guardar servidor</button>
-            </details>
-          )}
-          {cloudCfg && !user && (
-            <details open>
-              <summary>👤 Entrar a tu cuenta</summary>
-              <form onSubmit={(e) => { e.preventDefault(); login("in"); }}>
-                <input type="email" placeholder="mail" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-                <input type="password" placeholder="contraseña" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-                <div className="btns">
-                  <button type="submit" className="on">Entrar</button>
-                  <button type="button" onClick={() => login("up")}>Crear cuenta</button>
-                </div>
-              </form>
-              {!import.meta.env.VITE_SUPABASE_URL && <button className="link" onClick={() => { saveConfig(null); setCloudCfg(null); }}>cambiar servidor</button>}
-            </details>
-          )}
           {cloudCfg && user && (
             <div className="logged">
               <span>

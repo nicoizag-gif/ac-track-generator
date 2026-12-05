@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import App from "./App";
+import AuthGate from "./app/AuthGate";
 import "./styles.css";
 import favicon from "./assets/favicon.png";
 
@@ -10,4 +10,4 @@ link.type = "image/png";
 link.href = favicon;
 document.head.appendChild(link);
 
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(<AuthGate />);
