@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import acLogo from "./assets/ac-track-generator.webp";
+import rusrLogo from "./assets/rio-uruguay-sim-racing.webp";
 import { MapEditor, type CtrlPoint, type DecoShape } from "./app/MapEditor";
 import { CATALOG, catalog, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PointItem, type WallItem } from "./core/deco";
 import { Preview3D, type PreviewHandle } from "./app/Preview3D";
@@ -26,6 +28,7 @@ interface Saved {
 
 // Biblioteca de circuitos (guardada en el navegador)
 const LIB = "ac-trackgen-library-v1";
+export const TEAM = "Río Uruguay Sim Racing";
 type Project = Partial<Saved> & { id: string; updated: number; km?: number };
 interface Library {
   current: string;
@@ -81,7 +84,7 @@ export default function App() {
   const [points, setPoints] = useState<CtrlPoint[]>(saved.points ?? []);
   const [params, setParams] = useState<BuildParams>({ ...DEFAULT_PARAMS, ...saved.params, startNear: null });
   const [name, setName] = useState(saved.name ?? "Mi circuito");
-  const [author, setAuthor] = useState(saved.author ?? "Nico");
+  const [author, setAuthor] = useState(saved.author ?? TEAM);
   const [city, setCity] = useState(saved.city ?? "");
   const [country, setCountry] = useState(saved.country ?? "Argentina");
   const [startId, setStartId] = useState<string | null>(saved.startId ?? null);
@@ -203,7 +206,7 @@ export default function App() {
     setPoints(pr.points ?? []);
     setParams({ ...DEFAULT_PARAMS, ...pr.params, startNear: null });
     setName(pr.name ?? "Mi circuito");
-    if (pr.author) setAuthor(pr.author);
+    setAuthor(pr.author ?? TEAM);
     setCity(pr.city ?? "");
     if (pr.country) setCountry(pr.country);
     setStartId(pr.startId ?? null);
@@ -863,7 +866,9 @@ export default function App() {
   return (
     <div className="app">
       <aside>
-        <h1>AC Track Generator</h1>
+        <h1 className="logo">
+          <img src={acLogo} alt="AC Track Generator by Río Uruguay Sim Racing" />
+        </h1>
         <div className="account">
           {!cloudCfg && (
             <details>
@@ -1030,6 +1035,9 @@ export default function App() {
             {build.warnings.map((w) => <div key={w} className="warn">⚠ {w}</div>)}
           </div>
         )}
+        <footer className="brand">
+          <img src={rusrLogo} alt="Río Uruguay Sim Racing" />
+        </footer>
       </aside>
       <main>
         {status && !(show3D && build) && <div className="mapstatus">{status}</div>}

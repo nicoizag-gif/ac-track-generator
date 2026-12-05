@@ -5,8 +5,7 @@ aside { width: 360px; flex: none; overflow-y: auto; padding: 14px 16px 40px; bac
 main { flex: 1; position: relative; }
 .map, .preview3d { position: absolute; inset: 0; }
 h1 { font-size: 18px; margin: 0 0 10px; letter-spacing: .3px; }
-h1::before { content: "🏁 "; }
-h1 { color: #90caf9; }
+
 h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: #4fc3f7; margin: 0 0 8px; }
 section { border-top: 1px solid #1d3a5c; padding: 12px 0; }
 button, .filebtn { background: #17324f; color: #eee; border: 1px solid #27507a; border-radius: 6px; padding: 6px 10px; cursor: pointer; font: inherit; }
@@ -66,3 +65,7 @@ code { background: #081220; padding: 1px 4px; border-radius: 3px; }
 .warnmsg { color: #ffcc80; }
 button.link { background: none; border: none; color: #8fb3d9; text-decoration: underline; padding: 2px 0; }
 input[type=range], input[type=checkbox] { accent-color: #42a5f5; }
+h1.logo { margin: 0 0 10px; }
+h1.logo img { display: block; width: 100%; max-width: 300px; height: auto; }
+footer.brand { border-top: 1px solid #1d3a5c; margin-top: 16px; padding-top: 14px; text-align: center; }
+footer.brand img { width: 170px; height: auto; opacity: .9; }

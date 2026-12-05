@@ -3,6 +3,11 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { TrackBuild } from "../core/build";
 import { MATERIALS } from "../core/materials";
+import rusrLogo from "../assets/rio-uruguay-sim-racing.webp";
+
+// marca de agua para la foto de la pista en Content Manager
+const watermark = new Image();
+watermark.src = rusrLogo;
 import type { Rgba } from "../core/textures";
 
 export interface PreviewHandle {
@@ -102,7 +107,19 @@ export function Preview3D({ build, handleRef }: { build: TrackBuild; handleRef: 
       screenshot: async () => {
         try {
           renderer.render(scene, camera);
-          const url = renderer.domElement.toDataURL("image/png");
+          const src = renderer.domElement;
+          const c = document.createElement("canvas");
+          c.width = src.width;
+          c.height = src.height;
+          const ctx = c.getContext("2d")!;
+          ctx.drawImage(src, 0, 0);
+          if (watermark.complete && watermark.naturalWidth) {
+            const w = c.width * 0.2, h = (w * watermark.naturalHeight) / watermark.naturalWidth;
+            ctx.globalAlpha = 0.9;
+            ctx.drawImage(watermark, c.width - w - c.width * 0.02, c.height - h - c.height * 0.03, w, h);
+            ctx.globalAlpha = 1;
+          }
+          const url = c.toDataURL("image/png");
           const bin = atob(url.slice(url.indexOf(",") + 1));
           const out = new Uint8Array(bin.length);
           for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
