@@ -1,0 +1,127 @@
+// Decoración del circuito: tipos y catálogo.
+import type { LatLng } from "./geo";
+
+export type LinearType = "guardrail" | "tirewall" | "concrete" | "fence" | "pitrow" | "standrow" | "pitlane" | "tirerow" | "tentrow" | "bleacherrow" | "motorhomerow" | "nokerb" | "addkerb";
+export type PointType = "bus" | "truck" | "toiletS" | "toiletM" | "toiletL" | "cone" | "motorhome" | "bleacher" | "kartlight" | "tent" | "tirestack" | "grandstand" | "pitbuilding" | "tree" | "trees" | "lighttower" | "billboard";
+export type ZoneType = "gravel" | "dirt" | "asphalt" | "forest";
+
+/** Objeto a lo largo de la pista, entre dos fracciones de vuelta (sentido de carrera). */
+export interface LinearItem {
+  id: string;
+  kind: "linear";
+  type: LinearType;
+  f0: number;
+  f1: number;
+  side: 1 | -1 | 0; // 1 = izquierda, -1 = derecha (según el sentido de carrera), 0 = ambos (goma / pincel de pianos)
+  offset: number; // metros desde el eje de la pista
+}
+
+export interface PointItem {
+  id: string;
+  kind: "point";
+  type: PointType;
+  lat: number;
+  lng: number;
+  yaw: number | null; // grados; null = mirando a la pista
+  seed: number;
+}
+
+export interface ZoneItem {
+  id: string;
+  kind: "zone";
+  type: ZoneType;
+  poly: LatLng[];
+  spacing?: number; // arboleda: metros entre árboles
+}
+
+/** Pared / barrera dibujada a mano: tramos rectos entre los puntos del usuario. */
+export type WallType = "guardrail" | "tirewall" | "concrete" | "fence" | "tirerow" | "farmfence" | "mhrow" | "busrow" | "truckrow";
+export interface WallItem {
+  id: string;
+  kind: "wall";
+  type: WallType;
+  pts: LatLng[];
+  flip?: boolean; // filas de vehículos: hacia qué lado miran
+}
+
+/** Calle libre: recorrido abierto con ancho, por donde el usuario quiera. */
+export interface PathItem {
+  id: string;
+  kind: "path";
+  type: "road" | "gravelroad";
+  pts: LatLng[];
+  width: number;
+}
+
+export type DecoItem = LinearItem | PointItem | ZoneItem | PathItem | WallItem;
+
+export type Section = "esencial" | "decorativo" | "superficie" | "herramienta";
+
+export interface CatalogEntry {
+  type: LinearType | PointType | ZoneType | WallType | "road" | "gravelroad";
+  kind: DecoItem["kind"];
+  section: Section;
+  label: string;
+  icon: string;
+  color: string; // para dibujarlo en el mapa
+  help: string;
+  hidden?: boolean; // tipos viejos que se siguen pudiendo abrir pero ya no se ofrecen
+}
+
+export const CATALOG: CatalogEntry[] = [
+  { type: "guardrail", kind: "wall", section: "esencial", label: "Guardarraíl", icon: "〰", color: "#cfd8dc", help: "Clics por donde va (cada clic es una esquina). Terminá con ✅ Terminar. " },
+  { type: "tirewall", kind: "wall", section: "esencial", label: "Muro de cubiertas", icon: "⚫", color: "#212121", help: "Clics por donde va (cada clic es una esquina). Terminá con ✅ Terminar. " },
+  { type: "concrete", kind: "wall", section: "esencial", label: "Muro de hormigón", icon: "▬", color: "#9e9e9e", help: "Clics por donde va (cada clic es una esquina). Terminá con ✅ Terminar. " },
+  { type: "fence", kind: "wall", section: "esencial", label: "Alambrado", icon: "#", color: "#80cbc4", help: "Clics por donde va (cada clic es una esquina). Terminá con ✅ Terminar. 3 m de alto." },
+  { type: "tirerow", kind: "wall", section: "esencial", label: "Fila de gomas", icon: "⭕", color: "#424242", help: "Clics por donde va (cada clic es una esquina). Terminá con ✅ Terminar. Cubiertas apiladas de a dos." },
+  { type: "farmfence", kind: "wall", section: "esencial", label: "Tranquera de campo", icon: "🚧", color: "#a1887f", help: "Clics por donde va (cada clic es una esquina). Terminá con ✅ Terminar. Postes y 3 travesaños de madera, 1,2 m." },
+  { type: "tirestack", kind: "point", section: "esencial", label: "Pilas de cubiertas", icon: "◎", color: "#000000", help: "Clic donde la querés. Tienen colisión." },
+  { type: "pitrow", kind: "linear", section: "decorativo", label: "Fila de garajes (edificios)", icon: "🔧", color: "#f5f5f5", help: "Clic donde empieza la fila y clic donde termina. Se llena de garajes de 8 m mirando a la pista." },
+  { type: "standrow", kind: "linear", section: "decorativo", label: "Fila de tribunas", icon: "🏟", color: "#5c6bc0", help: "Clic donde empieza la fila y clic donde termina. Se llena de tribunas de 15 m mirando a la pista." },
+  { type: "kartlight", kind: "point", section: "decorativo", label: "Semáforo de karting", icon: "🚦", color: "#fdd835", help: "Clic al costado de la línea de largada. Mira solo hacia la pista." },
+  { type: "tent", kind: "point", section: "decorativo", label: "Carpa", icon: "⛺", color: "#e53935", help: "Clic donde la querés." },
+  { type: "tentrow", kind: "linear", section: "decorativo", label: "Fila de carpas", icon: "🎪", color: "#ef5350", help: "Clic donde empieza la fila y clic donde termina. Carpas de 3,5 m de colores, mirando a la pista." },
+  { type: "bleacher", kind: "point", section: "decorativo", label: "Tribuna de tablones", icon: "🪵", color: "#8d6e63", help: "Clic donde la querés. Gradas de caño y madera de 8 m, mirando a la pista." },
+  { type: "bleacherrow", kind: "linear", section: "decorativo", label: "Fila de tablones", icon: "🪵", color: "#a1887f", help: "Clic donde empieza la fila y clic donde termina. Gradas de tablones de 8 m una al lado de la otra." },
+  { type: "motorhome", kind: "point", section: "decorativo", label: "Motorhome", icon: "🚐", color: "#eceff1", help: "Clic donde lo querés y después giralo con Rotación." },
+  { type: "mhrow", kind: "wall", section: "decorativo", label: "Fila de motorhomes", icon: "🚐", color: "#cfd8dc", help: "Clics por donde va la fila (cada clic es una esquina) y ✅ Terminar. Quedan estacionados costado con costado; con ⇄ los das vuelta." },
+  { type: "bus", kind: "point", section: "decorativo", label: "Colectivo", icon: "🚌", color: "#90caf9", help: "Clic donde lo querés y después giralo con Rotación." },
+  { type: "busrow", kind: "wall", section: "decorativo", label: "Fila de colectivos", icon: "🚌", color: "#64b5f6", help: "Clics por donde va la fila (cada clic es una esquina) y ✅ Terminar. Quedan estacionados costado con costado; con ⇄ los das vuelta." },
+  { type: "truck", kind: "point", section: "decorativo", label: "Camión de equipo", icon: "🚛", color: "#ef9a9a", help: "Clic donde lo querés y después giralo con Rotación." },
+  { type: "truckrow", kind: "wall", section: "decorativo", label: "Fila de camiones", icon: "🚛", color: "#e57373", help: "Clics por donde va la fila (cada clic es una esquina) y ✅ Terminar. Quedan estacionados costado con costado; con ⇄ los das vuelta." },
+  { type: "toiletS", kind: "point", section: "decorativo", label: "Baño chico", icon: "🚻", color: "#1e88e5", help: "Un baño químico. Clic donde lo querés." },
+  { type: "toiletM", kind: "point", section: "decorativo", label: "Baños medianos", icon: "🚻", color: "#1565c0", help: "Fila de 4 baños químicos. Clic donde los querés." },
+  { type: "toiletL", kind: "point", section: "decorativo", label: "Baños grandes", icon: "🚻", color: "#0d47a1", help: "Edificio de baños de 12 m con 4 puertas. Clic donde lo querés." },
+  { type: "cone", kind: "point", section: "decorativo", label: "Cono", icon: "🔶", color: "#ff6d00", help: "Cada clic pone un cono." },
+  { type: "forest", kind: "zone", section: "decorativo", label: "Arboleda", icon: "🌳", color: "#2e7d32", help: "Clics marcando el contorno de la zona y ✅ Terminar zona: se llena de árboles. La densidad se cambia después." },
+  { type: "motorhomerow", kind: "linear", section: "decorativo", label: "Fila de motorhomes (vieja)", icon: "🚐", color: "#cfd8dc", help: "", hidden: true },
+  { type: "grandstand", kind: "point", section: "decorativo", label: "Tribuna", icon: "🏟", color: "#3f51b5", help: "Clic donde la querés. Mira sola hacia la pista." },
+  { type: "pitbuilding", kind: "point", section: "decorativo", label: "Edificio de boxes", icon: "🏢", color: "#eeeeee", help: "Clic donde lo querés. Mira solo hacia la pista." },
+  { type: "tree", kind: "point", section: "decorativo", label: "Árbol", icon: "🌳", color: "#2e7d32", help: "Clic para plantar uno." },
+  { type: "trees", kind: "point", section: "decorativo", label: "Grupo de árboles", icon: "🌲", color: "#1b5e20", help: "Clic: planta 8 árboles alrededor." },
+  { type: "lighttower", kind: "point", section: "decorativo", label: "Torre de iluminación", icon: "💡", color: "#ffeb3b", help: "Clic donde la querés." },
+  { type: "billboard", kind: "point", section: "decorativo", label: "Cartel", icon: "🪧", color: "#e53935", help: "Clic donde lo querés. Mira solo hacia la pista." },
+  { type: "pitlane", kind: "linear", section: "superficie", label: "Calle de boxes (asfalto)", icon: "🅿", color: "#b0bec5", help: "Clic donde empieza (entrada) y clic donde termina (salida), del lado de la recta donde la querés. Sale y vuelve sola a la pista." },
+  { type: "road", kind: "path", section: "superficie", label: "Calle libre (asfalto)", icon: "🛣", color: "#78909c", help: "Clics por donde querés que pase la calle. Terminá con el botón. Se maneja como asfalto pero cuenta como fuera de pista." },
+  { type: "gravelroad", kind: "path", section: "superficie", label: "Calle libre de grava", icon: "🛤", color: "#bcaaa4", help: "Clics por donde querés que pase el camino. Terminá con el botón. Piso de grava: frena y patina." },
+  { type: "asphalt", kind: "zone", section: "superficie", label: "Playón de asfalto", icon: "⬛", color: "#607d8b", help: "Clics marcando el contorno (paddock, estacionamiento). Terminá con el botón o clic en el primer punto." },
+  { type: "gravel", kind: "zone", section: "superficie", label: "Grava", icon: "░", color: "#d7ccc8", help: "Clics para marcar el contorno de la zona. Terminá con el botón o clic en el primer punto." },
+  { type: "dirt", kind: "zone", section: "superficie", label: "Tierra / barro", icon: "▒", color: "#795548", help: "Clics para marcar el contorno de la zona. Terminá con el botón o clic en el primer punto." },
+];
+
+CATALOG.push({ type: "addkerb", kind: "linear", section: "herramienta", label: "Pincel de pianos", icon: "🖌", color: "#ffeb3b", help: "Clic donde empieza y clic donde termina el tramo CON piano. Clic sobre el borde de un lado pinta ese lado; clic en el medio del asfalto pinta los dos." });
+CATALOG.push({ type: "nokerb", kind: "linear", section: "herramienta", label: "Goma de borrar pianos", icon: "🧽", color: "#ff5252", help: "Clic donde empieza y clic donde termina el tramo SIN piano. Clic sobre el piano de un lado borra ese lado; clic en el medio del asfalto borra los dos." });
+
+export const catalog = (t: string) => CATALOG.find((c) => c.type === t)!;
+
+export const PIT_WIDTH = 10;
+
+/** Distancia lateral (desde el eje) del centro de la calle de boxes, con rampas de entrada y salida. */
+export function pitLateral(s: number, total: number, offset: number, edge: number): number {
+  const minLat = edge + PIT_WIDTH / 2;
+  const full = Math.max(minLat, offset);
+  const ramp = Math.min(90, total / 3);
+  const t = Math.min(s, total - s) / ramp;
+  const k = Math.max(0, Math.min(1, t));
+  return minLat + (full - minLat) * k * k * (3 - 2 * k);
+}

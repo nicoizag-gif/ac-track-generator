@@ -1,0 +1,561 @@
+// Modelos 3D procedurales para la decoración (formas simples: cajas, prismas, conos).
+import type { DecoItem, LinearItem, PointItem, WallItem } from "./deco";
+import type { LocalProjection } from "./geo";
+import type { Kn5MeshData } from "./kn5";
+import { MeshBuilder } from "./mesh";
+import { leftOf, offsetClosed, type V2 } from "./path";
+
+type V3 = [number, number, number];
+
+export interface DecoContext {
+  pts: V2[];
+  tans: V2[];
+  proj: LocalProjection;
+  terrainH: (x: number, z: number) => number;
+  /** distancia al eje y dirección (unitaria, XZ) hacia el punto más cercano de la pista */
+  nearestTrack: (x: number, z: number) => { d: number; dir: V2 };
+  edge: number; // semiancho de pista + franja
+}
+
+function rng(seed: number) {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/** Agrupa geometría por material; la colisión va aparte (invisible). */
+class Bins {
+  private map = new Map<string, MeshBuilder>();
+  collision = new MeshBuilder();
+  get(mat: string) {
+    let mb = this.map.get(mat);
+    if (!mb) this.map.set(mat, (mb = new MeshBuilder()));
+    return mb;
+  }
+  meshes(): Kn5MeshData[] {
+    const out: Kn5MeshData[] = [];
+    for (const [mat, mb] of this.map) if (!mb.empty) out.push(mb.toMesh(`OBJ_${mat.toUpperCase()}`, mat));
+    if (!this.collision.empty) out.push(this.collision.toMesh("1WALL_SUB1", "concrete", { renderable: false, castShadows: false }));
+    return out;
+  }
+}
+
+/** Cuadrilátero con normal explícita. a b arriba, c d abajo. */
+function quad(mb: MeshBuilder, a: V3, b: V3, c: V3, d: V3, n: V3, uv: [number, number, number, number] = [0, 0, 1, 1]) {
+  const [u0, v0, u1, v1] = uv;
+  const ia = mb.v(a[0], a[1], a[2], u0, v0, n);
+  const ib = mb.v(b[0], b[1], b[2], u1, v0, n);
+  const ic = mb.v(c[0], c[1], c[2], u0, v1, n);
+  const id = mb.v(d[0], d[1], d[2], u1, v1, n);
+  mb.quad(ia, ib, ic, id, n);
+}
+
+/** Marco local: X derecha, Y arriba, Z adelante (hacia la pista). */
+class Frame {
+  R: V3;
+  F: V3;
+  constructor(public o: V3, f: V2) {
+    const l = Math.hypot(f[0], f[1]) || 1;
+    this.F = [f[0] / l, 0, f[1] / l];
+    this.R = [this.F[2], 0, -this.F[0]];
+  }
+  p(x: number, y: number, z: number): V3 {
+    return [this.o[0] + this.R[0] * x + this.F[0] * z, this.o[1] + y, this.o[2] + this.R[2] * x + this.F[2] * z];
+  }
+  d(x: number, y: number, z: number): V3 {
+    return [this.R[0] * x + this.F[0] * z, y, this.R[2] * x + this.F[2] * z];
+  }
+}
+
+/** Caja en coordenadas locales (sin cara inferior). uvm = metros por repetición de textura. */
+function box(mb: MeshBuilder, fr: Frame, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, uvm = 1) {
+  const P = (x: number, y: number, z: number) => fr.p(x, y, z);
+  const w = (x1 - x0) / uvm, h = (y1 - y0) / uvm, dpt = (z1 - z0) / uvm;
+  quad(mb, P(x0, y1, z1), P(x1, y1, z1), P(x0, y0, z1), P(x1, y0, z1), fr.d(0, 0, 1), [0, 0, w, h]); // frente
+  quad(mb, P(x1, y1, z0), P(x0, y1, z0), P(x1, y0, z0), P(x0, y0, z0), fr.d(0, 0, -1), [0, 0, w, h]); // atrás
+  quad(mb, P(x0, y1, z0), P(x0, y1, z1), P(x0, y0, z0), P(x0, y0, z1), fr.d(-1, 0, 0), [0, 0, dpt, h]); // izq
+  quad(mb, P(x1, y1, z1), P(x1, y1, z0), P(x1, y0, z1), P(x1, y0, z0), fr.d(1, 0, 0), [0, 0, dpt, h]); // der
+  quad(mb, P(x0, y1, z0), P(x1, y1, z0), P(x0, y1, z1), P(x1, y1, z1), [0, 1, 0], [0, 0, w, dpt]); // techo
+}
+
+/** Prisma vertical (cilindro facetado) con tapa. */
+function prism(mb: MeshBuilder, fr: Frame, cx: number, cz: number, y0: number, y1: number, r: number, seg = 8, uRep = 1) {
+  for (let i = 0; i < seg; i++) {
+    const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2, am = (a0 + a1) / 2;
+    const A = (a: number, y: number) => fr.p(cx + Math.cos(a) * r, y, cz + Math.sin(a) * r);
+    quad(mb, A(a0, y1), A(a1, y1), A(a0, y0), A(a1, y0), fr.d(Math.cos(am), 0, Math.sin(am)), [(i / seg) * uRep, 0, ((i + 1) / seg) * uRep, 1]);
+    const c = fr.p(cx, y1, cz);
+    const ic = mb.v(c[0], c[1], c[2], 0.5, 0.5, [0, 1, 0]);
+    const p0 = A(a0, y1), p1 = A(a1, y1);
+    const i0 = mb.v(p0[0], p0[1], p0[2], 0.5 + Math.cos(a0) * 0.5, 0.5 + Math.sin(a0) * 0.5, [0, 1, 0]);
+    const i1 = mb.v(p1[0], p1[1], p1[2], 0.5 + Math.cos(a1) * 0.5, 0.5 + Math.sin(a1) * 0.5, [0, 1, 0]);
+    mb.tri(ic, i0, i1, [0, 1, 0]);
+  }
+}
+
+/** Cono (copa de árbol). */
+function cone(mb: MeshBuilder, fr: Frame, y0: number, h: number, r: number, seg = 7) {
+  const apex = fr.p(0, y0 + h, 0);
+  for (let i = 0; i < seg; i++) {
+    const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2, am = (a0 + a1) / 2;
+    const p0 = fr.p(Math.cos(a0) * r, y0, Math.sin(a0) * r), p1 = fr.p(Math.cos(a1) * r, y0, Math.sin(a1) * r);
+    const nd = fr.d(Math.cos(am) * h, r, Math.sin(am) * h);
+    const l = Math.hypot(nd[0], nd[1], nd[2]);
+    const n: V3 = [nd[0] / l, nd[1] / l, nd[2] / l];
+    const ia = mb.v(apex[0], apex[1], apex[2], 0.5, 0, n);
+    const i0 = mb.v(p0[0], p0[1], p0[2], 0, 1, n);
+    const i1 = mb.v(p1[0], p1[1], p1[2], 1, 1, n);
+    mb.tri(ia, i0, i1, n);
+    // base (para que no se vea hueco desde abajo)
+    const c = fr.p(0, y0, 0);
+    const ic = mb.v(c[0], c[1], c[2], 0.5, 0.5, [0, -1, 0]);
+    const j0 = mb.v(p0[0], p0[1], p0[2], 0, 0, [0, -1, 0]);
+    const j1 = mb.v(p1[0], p1[1], p1[2], 1, 0, [0, -1, 0]);
+    mb.tri(ic, j0, j1, [0, -1, 0]);
+  }
+}
+
+/**
+ * Pared de colisión: caja delgada (0,4 m) con todas las caras hacia afuera.
+ * Assetto Corsa ignora paredes de doble cara y las que miran hacia adentro.
+ */
+export function collisionStrip(mb: MeshBuilder, A: V3, B: V3, y0A: number, y1A: number, y0B: number, y1B: number, t = 0.2) {
+  const dx = B[0] - A[0], dz = B[2] - A[2], l = Math.hypot(dx, dz) || 1;
+  const nx = -dz / l, nz = dx / l;
+  const P = (p: V3, s: number, y: number): V3 => [p[0] + nx * s * t, y, p[2] + nz * s * t];
+  for (const s of [1, -1]) {
+    quad(mb, P(A, s, y1A), P(B, s, y1B), P(A, s, y0A), P(B, s, y0B), [nx * s, 0, nz * s]);
+  }
+  quad(mb, P(A, 1, y1A), P(B, 1, y1B), P(A, -1, y1A), P(B, -1, y1B), [0, 1, 0]);
+  // tapas en los extremos
+  const ux = dx / l, uz = dz / l;
+  quad(mb, P(A, -1, y1A), P(A, 1, y1A), P(A, -1, y0A), P(A, 1, y0A), [-ux, 0, -uz]);
+  quad(mb, P(B, 1, y1B), P(B, -1, y1B), P(B, 1, y0B), P(B, -1, y0B), [ux, 0, uz]);
+}
+
+/** Pared vertical de dos caras entre dos puntos (para colisión o paneles finos). */
+function wall2(mb: MeshBuilder, A: V3, B: V3, yA0: number, yA1: number, yB0: number, yB1: number, uv: [number, number, number, number], both = true) {
+  const dx = B[0] - A[0], dz = B[2] - A[2], l = Math.hypot(dx, dz) || 1;
+  const n: V3 = [-dz / l, 0, dx / l];
+  quad(mb, [A[0], yA1, A[2]], [B[0], yB1, B[2]], [A[0], yA0, A[2]], [B[0], yB0, B[2]], n, uv);
+  if (both) quad(mb, [B[0], yB1, B[2]], [A[0], yA1, A[2]], [B[0], yB0, B[2]], [A[0], yA0, A[2]], [-n[0], 0, -n[2]], [uv[2], uv[1], uv[0], uv[3]]);
+}
+
+/** Banda maciza (muro) a lo largo de una polilínea: dos caras laterales + tapa + extremos. */
+function solidStrip(mb: MeshBuilder, P: V3[], width: number, height: number, uvm: number) {
+  const n = P.length;
+  const perp: V2[] = P.map((_, i) => {
+    const a = P[Math.max(0, i - 1)], b = P[Math.min(n - 1, i + 1)];
+    const dx = b[0] - a[0], dz = b[2] - a[2], l = Math.hypot(dx, dz) || 1;
+    return [-dz / l, dx / l];
+  });
+  const L = (i: number, s: number, y: number): V3 => [P[i][0] + perp[i][0] * s * width / 2, P[i][1] + y, P[i][2] + perp[i][1] * s * width / 2];
+  let cum = 0;
+  for (let i = 0; i < n - 1; i++) {
+    const seg = Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][2] - P[i][2]);
+    const u0 = cum / uvm, u1 = (cum + seg) / uvm;
+    cum += seg;
+    for (const s of [1, -1]) {
+      const nn: V3 = [perp[i][0] * s, 0, perp[i][1] * s];
+      const a = L(i, s, height), b = L(i + 1, s, height), c = L(i, s, -0.6), d = L(i + 1, s, -0.6);
+      quad(mb, a, b, c, d, nn, [u0, 0, u1, (height + 0.6) / height]);
+    }
+    quad(mb, L(i, 1, height), L(i + 1, 1, height), L(i, -1, height), L(i + 1, -1, height), [0, 1, 0], [u0, 0, u1, width / uvm]);
+  }
+  for (const [i, j] of [[0, 1], [n - 1, n - 2]]) {
+    const dx = P[i][0] - P[j][0], dz = P[i][2] - P[j][2], l = Math.hypot(dx, dz) || 1;
+    quad(mb, L(i, -1, height), L(i, 1, height), L(i, -1, -0.6), L(i, 1, -0.6), [dx / l, 0, dz / l], [0, 0, width / uvm, 1]);
+  }
+}
+
+function linearPolyline(ctx: DecoContext, it: LinearItem): V3[] {
+  const n = ctx.pts.length;
+  const off = offsetClosed(ctx.pts, ctx.tans, it.side * Math.max(ctx.edge + 0.5, it.offset));
+  const i0 = Math.round(it.f0 * n) % n;
+  const i1 = Math.round(it.f1 * n) % n;
+  const count = (i1 - i0 + n) % n;
+  const out: V3[] = [];
+  for (let k = 0; k <= count; k++) {
+    const p = off[(i0 + k) % n];
+    out.push([p[0], ctx.terrainH(p[0], p[1]), p[1]]);
+  }
+  return out;
+}
+
+function buildLinear(b: Bins, ctx: DecoContext, it: LinearItem) {
+  if (it.type === "pitlane") return; // se arma como superficie del terreno (build.ts)
+  buildAlong(b, ctx, it.type, linearPolyline(ctx, it));
+}
+
+/** Polilínea a partir de los puntos del usuario (tramos rectos, remuestreados cada 2 m, apoyados en el terreno). */
+function wallPolyline(ctx: DecoContext, it: WallItem): V3[] {
+  const P = it.pts.map((q) => ctx.proj.toXZ(q));
+  const out: V3[] = [];
+  for (let i = 0; i < P.length - 1; i++) {
+    const a = P[i], b = P[i + 1];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const k = Math.max(1, Math.ceil(L / 2));
+    for (let j = i === 0 ? 0 : 1; j <= k; j++) {
+      const x = a[0] + ((b[0] - a[0]) * j) / k, z = a[1] + ((b[1] - a[1]) * j) / k;
+      out.push([x, ctx.terrainH(x, z), z]);
+    }
+  }
+  return out;
+}
+
+function buildAlong(b: Bins, ctx: DecoContext, type: string, P: V3[], flip = false) {
+  if (P.length < 2) return;
+  const decorative = ["pitrow", "standrow", "tentrow", "bleacherrow", "motorhomerow", "mhrow", "busrow", "truckrow", "nokerb", "addkerb"].includes(type);
+  if (type === "nokerb" || type === "addkerb") return;
+  let cum = 0;
+  const col = b.collision;
+  for (let i = 0; i < P.length - 1; i++) {
+    const A = P[i], B = P[i + 1];
+    const seg = Math.hypot(B[0] - A[0], B[2] - A[2]);
+    if (seg < 1e-3) continue;
+    const u0 = cum, u1 = cum + seg;
+    cum += seg;
+    if (decorative) continue; // decorativos: sin colisión
+    const top = type === "fence" ? 3.2 : type === "guardrail" ? 1.2 : type === "tirerow" ? 0.9 : 1.3;
+    collisionStrip(col, A, B, A[1] - 0.6, A[1] + top, B[1] - 0.6, B[1] + top);
+    if (type === "guardrail") {
+      wall2(b.get("metal"), A, B, A[1] + 0.45, A[1] + 0.8, B[1] + 0.45, B[1] + 0.8, [u0 / 4, 0, u1 / 4, 1]);
+      if (i % 2 === 0) box(b.get("metal"), new Frame(A, [B[0] - A[0], B[2] - A[2]]), -0.06, -0.4, -0.06, 0.06, 0.78, 0.06);
+    } else if (type === "fence") {
+      wall2(b.get("fence"), A, B, A[1], A[1] + 3, B[1], B[1] + 3, [u0 / 1.5, 0, u1 / 1.5, 2]);
+      if (i % 3 === 0) box(b.get("metal"), new Frame(A, [B[0] - A[0], B[2] - A[2]]), -0.05, -0.4, -0.05, 0.05, 3.1, 0.05);
+    } else if (type === "farmfence") {
+      for (const y of [0.35, 0.72, 1.08]) wall2(b.get("wood"), A, B, A[1] + y - 0.06, A[1] + y + 0.06, B[1] + y - 0.06, B[1] + y + 0.06, [u0 / 2, 0, u1 / 2, 0.1]);
+    }
+  }
+  if (type === "farmfence") {
+    // postes cada ~2,5 m (y en cada esquina)
+    let acc = 2.5;
+    for (let i = 0; i < P.length; i++) {
+      if (i > 0) acc += Math.hypot(P[i][0] - P[i - 1][0], P[i][2] - P[i - 1][2]);
+      if (acc < 2.4 && i !== P.length - 1) continue;
+      acc = 0;
+      const d = P[Math.min(i + 1, P.length - 1)], c = P[Math.max(i - 1, 0)];
+      box(b.get("wood"), new Frame(P[i], [d[0] - c[0], d[2] - c[2]]), -0.07, -0.4, -0.07, 0.07, 1.25, 0.07);
+    }
+  }
+  if (type === "concrete") solidStrip(b.get("concrete"), P, 0.6, 1.0, 2);
+  if (type === "tirewall") solidStrip(b.get("tires"), P, 1.1, 0.9, 1.2);
+  if (type === "mhrow") parkedRow(ctx, P, 3.6, flip, (fr) => motorhome(b, fr));
+  if (type === "busrow") parkedRow(ctx, P, 3.8, flip, (fr, k) => bus(b, fr, k));
+  if (type === "truckrow") parkedRow(ctx, P, 4.0, flip, (fr, k) => truck(b, fr, k));
+  if (type === "motorhomerow") moduleRow(b, ctx, P, 10, (fr) => motorhome(b, fr));
+  if (type === "bleacherrow") moduleRow(b, ctx, P, 8.4, (fr) => bleacher(b, fr, 4));
+  if (type === "tirerow") moduleRow(b, ctx, P, 0.62, (fr, k) => tireStack(b, fr, k));
+  if (type === "tentrow") moduleRow(b, ctx, P, 4.3, (fr, k) => tent(b, fr, k));
+  if (type === "pitrow") moduleRow(b, ctx, P, 8, (fr) => garage(b, fr, 8));
+  if (type === "standrow") moduleRow(b, ctx, P, 15.5, (fr) => grandstand(b, fr, 7.5));
+}
+
+function facing(ctx: DecoContext, it: PointItem, x: number, z: number): V2 {
+  if (it.yaw != null) {
+    const a = (it.yaw * Math.PI) / 180;
+    return [Math.sin(a), -Math.cos(a)]; // 0° = norte, 90° = este
+  }
+  return ctx.nearestTrack(x, z).dir;
+}
+
+function tree(b: Bins, ctx: DecoContext, x: number, z: number, r: () => number) {
+  const s = 0.75 + r() * 0.6;
+  const fr = new Frame([x, ctx.terrainH(x, z), z], [r() - 0.5, r() - 0.5]);
+  box(b.get("bark"), fr, -0.2 * s, -0.5, -0.2 * s, 0.2 * s, 2.6 * s, 0.2 * s);
+  cone(b.get("foliage"), fr, 1.8 * s, 4.6 * s, 2.5 * s);
+  cone(b.get("foliage"), fr, 4.3 * s, 3.6 * s, 1.8 * s);
+}
+
+function grandstand(b: Bins, fr: Frame, W: number) {
+  const R = 10, D = 0.9, H = 0.55;
+  for (let k = 0; k < R; k++) {
+    const zf = -k * D, zb = -(k + 1) * D, y0 = k === 0 ? -1.5 : k * H, y1 = (k + 1) * H;
+    quad(b.get("seats"), fr.p(-W, y1, zf), fr.p(W, y1, zf), fr.p(-W, y0, zf), fr.p(W, y0, zf), fr.d(0, 0, 1), [0, 0, 2 * W, 1]);
+    quad(b.get("concrete"), fr.p(-W, y1, zb), fr.p(W, y1, zb), fr.p(-W, y1, zf), fr.p(W, y1, zf), [0, 1, 0], [0, 0, (2 * W) / 3, D / 3]);
+    quad(b.get("concrete"), fr.p(-W, y1, zb), fr.p(-W, y1, zf), fr.p(-W, -1.5, zb), fr.p(-W, -1.5, zf), fr.d(-1, 0, 0), [0, 0, D / 3, (y1 + 1.5) / 3]);
+    quad(b.get("concrete"), fr.p(W, y1, zf), fr.p(W, y1, zb), fr.p(W, -1.5, zf), fr.p(W, -1.5, zb), fr.d(1, 0, 0), [0, 0, D / 3, (y1 + 1.5) / 3]);
+  }
+  const back = -R * D, top = R * H;
+  quad(b.get("concrete"), fr.p(W, top, back), fr.p(-W, top, back), fr.p(W, -1.5, back), fr.p(-W, -1.5, back), fr.d(0, 0, -1), [0, 0, (2 * W) / 3, (top + 1.5) / 3]);
+  box(b.get("metal"), fr, -W - 0.3, top + 3, back - 0.4, W + 0.3, top + 3.3, 1.2, 4);
+  for (const px of [-W + 0.3, 0, W - 0.3]) box(b.get("metal"), fr, px - 0.15, top, back - 0.3, px + 0.15, top + 3, back);
+}
+
+/** Tribuna de tablones (ancho 2W): 5 escalones de madera sobre caños, sin techo, abierta por abajo. */
+function bleacher(b: Bins, fr: Frame, W: number) {
+  const R = 5, rise = 0.45, depth = 0.75;
+  const wood = b.get("wood"), metal = b.get("metal");
+  for (let k = 0; k < R; k++) {
+    const y = (k + 1) * rise, zf = -k * depth;
+    box(wood, fr, -W, y - 0.05, zf - 0.38, W, y, zf - 0.05, 2); // asiento
+    if (k > 0) box(wood, fr, -W, k * rise - 0.04, zf - 0.02, W, k * rise, zf + 0.33, 2); // tablón para los pies
+  }
+  const back = -R * depth, top = R * rise;
+  for (let x = -W; x <= W + 1e-6; x += 2) {
+    for (let k = 0; k < R; k++) {
+      const zf = -k * depth;
+      box(metal, fr, x - 0.04, -0.3, zf - 0.25, x + 0.04, (k + 1) * rise - 0.05, zf - 0.17); // patas
+    }
+    box(metal, fr, x - 0.03, top, back + 0.05, x + 0.03, top + 0.9, back + 0.11); // baranda: parante
+  }
+  box(metal, fr, -W, top + 0.85, back + 0.04, W, top + 0.92, back + 0.12); // baranda: caño
+}
+
+/** Motorhome de ~8 m, de costado a la pista (el lado de la puerta mira a la pista). */
+function motorhome(b: Bins, fr: Frame) {
+  const W = b.get("white"), D = b.get("dark");
+  box(W, fr, -4, 0.55, -2.45, 3.1, 3.3, 0); // casa
+  box(W, fr, 3.1, 0.55, -2.45, 4, 2.4, 0); // cabina
+  box(W, fr, 2.4, 2.4, -2.45, 3.4, 3.3, 0); // capuchino
+  quad(D, fr.p(4.01, 2.25, -0.2), fr.p(4.01, 2.25, -2.25), fr.p(4.01, 1.5, -0.2), fr.p(4.01, 1.5, -2.25), fr.d(1, 0, 0)); // parabrisas
+  quad(D, fr.p(-3.6, 2.6, 0.01), fr.p(2.6, 2.6, 0.01), fr.p(-3.6, 1.9, 0.01), fr.p(2.6, 1.9, 0.01), fr.d(0, 0, 1)); // ventanas
+  quad(D, fr.p(0.6, 2.4, 0.015), fr.p(1.4, 2.4, 0.015), fr.p(0.6, 0.65, 0.015), fr.p(1.4, 0.65, 0.015), fr.d(0, 0, 1)); // puerta
+  quad(b.get("red"), fr.p(-4, 1.45, 0.012), fr.p(4, 1.45, 0.012), fr.p(-4, 1.25, 0.012), fr.p(4, 1.25, 0.012), fr.d(0, 0, 1)); // franja
+  for (const x of [-2.6, 2.7]) for (const z of [-2.5, 0.05]) box(D, fr, x - 0.42, -0.2, z - 0.12, x + 0.42, 0.85, z + 0.12); // ruedas
+}
+
+/** Colectivo de 12 m (largo sobre X, puerta del lado +Z). */
+function bus(b: Bins, fr: Frame, seed: number) {
+  const body = b.get(["white", "seats", "red", "yellow"][seed % 4]), D = b.get("dark");
+  box(body, fr, -6, 0.45, -2.55, 6, 3.2, 0);
+  quad(D, fr.p(-5.6, 2.8, 0.01), fr.p(4.6, 2.8, 0.01), fr.p(-5.6, 1.6, 0.01), fr.p(4.6, 1.6, 0.01), fr.d(0, 0, 1)); // ventanillas
+  quad(D, fr.p(6.01, 2.9, -0.15), fr.p(6.01, 2.9, -2.4), fr.p(6.01, 1.2, -0.15), fr.p(6.01, 1.2, -2.4), fr.d(1, 0, 0)); // parabrisas
+  quad(D, fr.p(4.8, 2.8, 0.015), fr.p(5.8, 2.8, 0.015), fr.p(4.8, 0.5, 0.015), fr.p(5.8, 0.5, 0.015), fr.d(0, 0, 1)); // puerta
+  for (const x of [-3.8, 3.9]) for (const z of [-2.6, 0.05]) box(D, fr, x - 0.5, -0.2, z - 0.12, x + 0.5, 1.0, z + 0.12);
+}
+
+/** Camión de equipo: tractor + semirremolque (~16 m), color según el equipo. */
+function truck(b: Bins, fr: Frame, seed: number) {
+  const team = b.get(["red", "seats", "white", "yellow"][seed % 4]), D = b.get("dark"), W = b.get("white");
+  box(team, fr, -8.2, 1.1, -2.55, 5.4, 4.0, 0); // semirremolque
+  quad(W, fr.p(-7.8, 3.4, 0.01), fr.p(5.0, 3.4, 0.01), fr.p(-7.8, 3.1, 0.01), fr.p(5.0, 3.1, 0.01), fr.d(0, 0, 1)); // franja
+  box(team, fr, 5.8, 0.6, -2.5, 8.2, 3.6, -0.05); // cabina
+  quad(D, fr.p(8.21, 3.3, -0.25), fr.p(8.21, 3.3, -2.3), fr.p(8.21, 2.2, -0.25), fr.p(8.21, 2.2, -2.3), fr.d(1, 0, 0)); // parabrisas
+  box(D, fr, 5.4, 0.9, -2.3, 5.8, 1.4, -0.25); // enganche
+  for (const x of [-6.8, -5.5, -4.2, 6.9, 4.2]) for (const z of [-2.6, 0.05]) box(D, fr, x - 0.5, -0.2, z - 0.12, x + 0.5, 1.0, z + 0.12);
+}
+
+/** Baño químico (1,2 x 1,2 m), puerta hacia +Z. */
+function toilet(b: Bins, fr: Frame, x: number) {
+  box(b.get("seats"), fr, x - 0.6, -0.2, -0.6, x + 0.6, 2.25, 0.6);
+  box(b.get("white"), fr, x - 0.65, 2.25, -0.65, x + 0.65, 2.4, 0.65);
+  quad(b.get("white"), fr.p(x - 0.15, 1.95, 0.61), fr.p(x + 0.15, 1.95, 0.61), fr.p(x - 0.15, 1.75, 0.61), fr.p(x + 0.15, 1.75, 0.61), fr.d(0, 0, 1)); // cartel
+  quad(b.get("dark"), fr.p(x + 0.32, 1.1, 0.61), fr.p(x + 0.42, 1.1, 0.61), fr.p(x + 0.32, 0.95, 0.61), fr.p(x + 0.42, 0.95, 0.61), fr.d(0, 0, 1)); // manija
+}
+
+function toiletBlock(b: Bins, fr: Frame) {
+  box(b.get("white"), fr, -6, -1, -5, 6, 3.2, 0, 4);
+  box(b.get("concrete"), fr, -6.4, 3.2, -5.4, 6.4, 3.45, 1.2, 4);
+  quad(b.get("seats"), fr.p(-6, 2.95, 0.01), fr.p(6, 2.95, 0.01), fr.p(-6, 2.65, 0.01), fr.p(6, 2.65, 0.01), fr.d(0, 0, 1)); // franja
+  for (const x of [-4.5, -1.5, 1.5, 4.5]) quad(b.get("dark"), fr.p(x - 0.5, 2.1, 0.02), fr.p(x + 0.5, 2.1, 0.02), fr.p(x - 0.5, 0, 0.02), fr.p(x + 0.5, 0, 0.02), fr.d(0, 0, 1));
+}
+
+/** Cono de tránsito. */
+function trafficCone(b: Bins, fr: Frame) {
+  box(b.get("orange"), fr, -0.2, -0.05, -0.2, 0.2, 0.03, 0.2);
+  cone(b.get("orange"), fr, 0.03, 0.68, 0.16, 8);
+}
+
+/** Vehículos estacionados costado con costado a lo largo de una línea (largo perpendicular a la fila). */
+function parkedRow(ctx: DecoContext, P: V3[], spacing: number, flip: boolean, build: (fr: Frame, k: number) => void) {
+  const cum = [0];
+  for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][2] - P[i - 1][2]));
+  const total = cum[cum.length - 1];
+  const count = Math.max(1, Math.floor(total / spacing) + 1);
+  const start = (total - (count - 1) * spacing) / 2;
+  let j = 0;
+  for (let k = 0; k < count; k++) {
+    const s = start + k * spacing;
+    while (j < P.length - 2 && cum[j + 1] < s) j++;
+    const t = (s - cum[j]) / (cum[j + 1] - cum[j] || 1);
+    const x = P[j][0] + (P[j + 1][0] - P[j][0]) * t, z = P[j][2] + (P[j + 1][2] - P[j][2]) * t;
+    const dx = P[j + 1][0] - P[j][0], dz = P[j + 1][2] - P[j][2];
+    const f: V2 = flip ? [-dx, -dz] : [dx, dz];
+    build(new Frame([x, ctx.terrainH(x, z), z], f), k);
+  }
+}
+
+/** Arboleda: árboles repartidos dentro del polígono (grilla con desorden), lejos de la pista. */
+function forest(b: Bins, ctx: DecoContext, poly: V2[], spacing: number, seed: number) {
+  const r = rng(seed);
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const [x, z] of poly) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); }
+  let sp = Math.max(4, spacing);
+  while (((maxX - minX) / sp) * ((maxZ - minZ) / sp) > 2500) sp *= 1.2; // tope de ~1500 árboles
+  const inside = (x: number, z: number) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, zi] = poly[i], [xj, zj] = poly[j];
+      if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) c = !c;
+    }
+    return c;
+  };
+  for (let z = minZ + sp / 2; z < maxZ; z += sp)
+    for (let x = minX + sp / 2; x < maxX; x += sp) {
+      const tx = x + (r() - 0.5) * sp * 0.8, tz = z + (r() - 0.5) * sp * 0.8;
+      if (!inside(tx, tz)) continue;
+      if (ctx.nearestTrack(tx, tz).d < ctx.edge + 4) continue;
+      tree(b, ctx, tx, tz, r);
+    }
+}
+
+/** Garaje de boxes de ancho w: puerta oscura hacia la pista, techo con alero y franja roja. */
+function garage(b: Bins, fr: Frame, w: number) {
+  const h = w / 2;
+  box(b.get("white"), fr, -h, -1.5, -14, h, 5, 0, 4);
+  quad(b.get("dark"), fr.p(-h + 0.6, 4, 0.03), fr.p(h - 0.6, 4, 0.03), fr.p(-h + 0.6, 0, 0.03), fr.p(h - 0.6, 0, 0.03), fr.d(0, 0, 1));
+  box(b.get("concrete"), fr, -h, 5, -14.3, h, 5.35, 2.5, 4);
+  box(b.get("red"), fr, -h, 5.35, 2.1, h, 6, 2.5, 4);
+}
+
+/** Repite un módulo a lo largo del tramo, mirando a la pista. */
+function moduleRow(b: Bins, ctx: DecoContext, P: V3[], len: number, build: (fr: Frame, k: number) => void) {
+  const cum = [0];
+  for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][2] - P[i - 1][2]));
+  const total = cum[cum.length - 1];
+  const count = Math.max(1, Math.floor(total / len));
+  const start = (total - count * len) / 2;
+  let j = 0;
+  for (let k = 0; k < count; k++) {
+    const s = start + (k + 0.5) * len;
+    while (j < P.length - 2 && cum[j + 1] < s) j++;
+    const t = (s - cum[j]) / (cum[j + 1] - cum[j] || 1);
+    const x = P[j][0] + (P[j + 1][0] - P[j][0]) * t, z = P[j][2] + (P[j + 1][2] - P[j][2]) * t;
+    build(new Frame([x, ctx.terrainH(x, z), z], ctx.nearestTrack(x, z).dir), k);
+  }
+}
+
+const TENT_COLORS = ["red", "seats", "white", "yellow"];
+
+/** Carpa plegable de 3,5 x 3,5 m: patas, faldón y techo piramidal. */
+function tent(b: Bins, fr: Frame, k: number) {
+  const fab = b.get(TENT_COLORS[k % TENT_COLORS.length]);
+  const h = 1.75, legTop = 2.3, apex = 3.3;
+  for (const [x, z] of [[-h, -h], [h, -h], [h, h], [-h, h]]) box(b.get("metal"), fr, x - 0.04, -0.3, z - 0.04, x + 0.04, legTop, z + 0.04);
+  const XZ: [number, number][] = [[-h, h], [h, h], [h, -h], [-h, -h]];
+  const dirs: [number, number][] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+  const A = fr.p(0, apex, 0);
+  for (let i = 0; i < 4; i++) {
+    const [x0, z0] = XZ[i], [x1, z1] = XZ[(i + 1) % 4];
+    const p0 = fr.p(x0, legTop, z0), p1 = fr.p(x1, legTop, z1);
+    const [dx, dz] = dirs[i];
+    const nd = fr.d(dx * (apex - legTop), h, dz * (apex - legTop));
+    const l = Math.hypot(nd[0], nd[1], nd[2]);
+    const n: V3 = [nd[0] / l, nd[1] / l, nd[2] / l];
+    const ia = fab.v(A[0], A[1], A[2], 0.5, 0, n), i0 = fab.v(p0[0], p0[1], p0[2], 0, 1, n), i1 = fab.v(p1[0], p1[1], p1[2], 1, 1, n);
+    fab.tri(ia, i0, i1, n);
+    // faldón de 25 cm alrededor del techo
+    quad(fab, p0, p1, fr.p(x0, legTop - 0.25, z0), fr.p(x1, legTop - 0.25, z1), fr.d(dx, 0, dz));
+  }
+}
+
+/** Pila de 2 cubiertas (la de arriba alterna rojo/blanco). */
+function tireStack(b: Bins, fr: Frame, k: number) {
+  prism(b.get("tires"), fr, 0, 0, -0.3, 0.25, 0.3, 8, 1);
+  prism(b.get(k % 2 ? "white" : "red"), fr, 0, 0, 0.25, 0.5, 0.3, 8, 1);
+}
+
+/** Semáforo de largada de karting: poste y caja amarillos con 5 luces rojas. */
+function kartLight(b: Bins, fr: Frame) {
+  prism(b.get("yellow"), fr, 0, -0.2, -0.5, 3.0, 0.08, 8);
+  box(b.get("yellow"), fr, -0.85, 3.0, -0.35, 0.85, 3.55, 0.05);
+  box(b.get("dark"), fr, -0.85, 3.55, -0.35, 0.85, 3.6, 0.25); // visera
+  for (let i = 0; i < 5; i++) {
+    const x = -0.6 + i * 0.3;
+    box(b.get("light"), fr, x - 0.09, 3.18, 0.05, x + 0.09, 3.36, 0.1);
+  }
+}
+
+function buildPoint(b: Bins, ctx: DecoContext, it: PointItem) {
+  const [x, z] = ctx.proj.toXZ(it);
+  const fr = new Frame([x, ctx.terrainH(x, z), z], facing(ctx, it, x, z));
+  const r = rng(it.seed);
+  switch (it.type) {
+    case "grandstand":
+      grandstand(b, fr, 15);
+      break;
+    case "pitbuilding": {
+      box(b.get("white"), fr, -25, -1.5, -12, 25, 5, 0, 4);
+      quad(b.get("glass"), fr.p(-24, 3.6, 0.03), fr.p(24, 3.6, 0.03), fr.p(-24, 1.4, 0.03), fr.p(24, 1.4, 0.03), fr.d(0, 0, 1));
+      box(b.get("concrete"), fr, -25.5, 5, -12.5, 25.5, 5.4, 3, 4);
+      box(b.get("red"), fr, -25.6, 5.4, 2.6, 25.6, 6.2, 3.1, 4);
+      break;
+    }
+    case "tree":
+      tree(b, ctx, x, z, r);
+      break;
+    case "motorhome":
+      motorhome(b, fr);
+      break;
+    case "bus":
+      bus(b, fr, it.seed);
+      break;
+    case "truck":
+      truck(b, fr, it.seed);
+      break;
+    case "toiletS":
+      toilet(b, fr, 0);
+      break;
+    case "toiletM":
+      for (const x of [-1.95, -0.65, 0.65, 1.95]) toilet(b, fr, x);
+      break;
+    case "toiletL":
+      toiletBlock(b, fr);
+      break;
+    case "cone":
+      trafficCone(b, fr);
+      break;
+    case "bleacher":
+      bleacher(b, fr, 4);
+      break;
+    case "kartlight":
+      kartLight(b, fr);
+      break;
+    case "tent":
+      tent(b, fr, it.seed);
+      break;
+    case "trees": {
+      for (let k = 0; k < 8; k++) {
+        const a = r() * Math.PI * 2, d = 3 + r() * 14;
+        const tx = x + Math.cos(a) * d, tz = z + Math.sin(a) * d;
+        if (ctx.nearestTrack(tx, tz).d < ctx.edge + 3) continue;
+        tree(b, ctx, tx, tz, r);
+      }
+      break;
+    }
+    case "lighttower": {
+      prism(b.get("metal"), fr, 0, 0, -0.5, 18, 0.25, 8);
+      box(b.get("white"), fr, -1.6, 17, -0.3, 1.6, 18.6, 0.3);
+      break;
+    }
+    case "billboard": {
+      for (const px of [-3.5, 3.5]) box(b.get("metal"), fr, px - 0.08, -0.5, -0.08, px + 0.08, 2, 0.08);
+      box(b.get("white"), fr, -4, 2, -0.15, 4, 4.5, 0.14, 8);
+      quad(b.get("billboard"), fr.p(-3.9, 4.4, 0.16), fr.p(3.9, 4.4, 0.16), fr.p(-3.9, 2.1, 0.16), fr.p(3.9, 2.1, 0.16), fr.d(0, 0, 1));
+      break;
+    }
+    case "tirestack": {
+      for (const px of [-1.15, 0, 1.15]) prism(b.get("tires"), fr, px, 0, -0.3, 1.0, 0.55, 10, 2);
+      box(b.collision, fr, -1.75, -0.6, -0.6, 1.75, 1.4, 0.6);
+      break;
+    }
+  }
+}
+
+export function buildDecoration(ctx: DecoContext, items: DecoItem[]): Kn5MeshData[] {
+  const b = new Bins();
+  for (const it of items) {
+    if (it.kind === "linear") buildLinear(b, ctx, it);
+    else if (it.kind === "wall") buildAlong(b, ctx, it.type, wallPolyline(ctx, it), !!it.flip);
+    else if (it.kind === "zone" && it.type === "forest" && it.poly.length >= 3)
+      forest(b, ctx, it.poly.map((q) => ctx.proj.toXZ(q)), it.spacing ?? 8, it.id.split("").reduce((a, c) => a * 31 + c.charCodeAt(0), 7) >>> 0);
+    else if (it.kind === "point") buildPoint(b, ctx, it);
+  }
+  return b.meshes();
+}
+
+export { leftOf };

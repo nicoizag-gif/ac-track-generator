@@ -1,0 +1,229 @@
+// Texturas procedurales (RGBA) codificadas a PNG. Funciona en navegador y en Node.
+import { encode } from "fast-png";
+
+function rng(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Ruido de valor periódico (tileable) con octavas, 0..1. */
+function tileNoise(size: number, seed: number, octaves: number[]): Float32Array {
+  const out = new Float32Array(size * size);
+  const r = rng(seed);
+  let total = 0;
+  for (const [o, freq] of octaves.entries()) {
+    const amp = 1 / (o + 1);
+    total += amp;
+    const g = new Float32Array(freq * freq).map(() => r());
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const fx = (x / size) * freq, fy = (y / size) * freq;
+        const x0 = Math.floor(fx), y0 = Math.floor(fy);
+        const tx = fx - x0, ty = fy - y0;
+        const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+        const at = (i: number, j: number) => g[((j % freq) * freq + (i % freq))];
+        const v = (at(x0, y0) * (1 - sx) + at(x0 + 1, y0) * sx) * (1 - sy) + (at(x0, y0 + 1) * (1 - sx) + at(x0 + 1, y0 + 1) * sx) * sy;
+        out[y * size + x] += v * amp;
+      }
+  }
+  for (let i = 0; i < out.length; i++) out[i] /= total;
+  return out;
+}
+
+export interface Rgba {
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
+export function toPng(img: Rgba): Uint8Array {
+  return encode({ width: img.width, height: img.height, data: img.data, channels: 4, depth: 8 });
+}
+
+function make(size: number, fn: (x: number, y: number) => [number, number, number, number?]): Rgba {
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const [r, g, b, a = 255] = fn(x, y);
+      const i = (y * size + x) * 4;
+      data[i] = Math.max(0, Math.min(255, r));
+      data[i + 1] = Math.max(0, Math.min(255, g));
+      data[i + 2] = Math.max(0, Math.min(255, b));
+      data[i + 3] = a;
+    }
+  return { width: size, height: size, data };
+}
+
+export function asphaltTexture(): Rgba {
+  const S = 512;
+  const coarse = tileNoise(S, 11, [4, 16, 64]);
+  const r = rng(5);
+  return make(S, (x, y) => {
+    const n = coarse[y * S + x];
+    const grain = (r() - 0.5) * 34;
+    const v = 62 + n * 30 + grain;
+    return [v, v, v + 2];
+  });
+}
+
+/** Banquina pintada: u=0 junto al asfalto, línea blanca en el primer 20%. */
+export function edgeTexture(): Rgba {
+  const S = 512;
+  const base = asphaltTexture();
+  return make(S, (x, y) => {
+    const i = (y * S + x) * 4;
+    const u = x / S;
+    if (u < 0.22) {
+      const v = 225 + (base.data[i] - 75) * 0.4;
+      return [v, v, v];
+    }
+    return [base.data[i], base.data[i + 1], base.data[i + 2]];
+  });
+}
+
+/** Piano rojo/blanco: v recorre 2 bloques a lo largo. */
+export function kerbTexture(): Rgba {
+  const S = 256;
+  const r = rng(7);
+  return make(S, (x, y) => {
+    const red = y < S / 2;
+    const n = (r() - 0.5) * 18;
+    const shade = x > S * 0.85 ? -25 : 0; // borde exterior más oscuro
+    return red ? [200 + n + shade, 30 + n / 2, 28 + n / 2] : [232 + n + shade, 232 + n + shade, 228 + n + shade];
+  });
+}
+
+export function grassTexture(): Rgba {
+  const S = 512;
+  const n1 = tileNoise(S, 21, [3, 8, 32, 128]);
+  const r = rng(9);
+  return make(S, (x, y) => {
+    const n = n1[y * S + x];
+    const g = (r() - 0.5) * 26;
+    return [58 + n * 40 + g * 0.5, 96 + n * 50 + g, 38 + n * 22 + g * 0.3];
+  });
+}
+
+export function startLineTexture(): Rgba {
+  const S = 256;
+  return make(S, (x, y) => {
+    const cx = Math.floor((x / S) * 16), cy = Math.floor((y / S) * 2);
+    const white = (cx + cy) % 2 === 0;
+    return white ? [240, 240, 240] : [20, 20, 20];
+  });
+}
+
+/** Dibuja una polilínea cerrada gruesa en RGBA transparente. */
+export function drawLoop(width: number, height: number, pts: [number, number][], thickness: number, color: [number, number, number, number], bg: [number, number, number, number] = [0, 0, 0, 0]): Rgba {
+  const data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) data.set(bg, i * 4);
+  const r = thickness / 2;
+  const r2 = r * r;
+  for (let k = 0; k < pts.length; k++) {
+    const a = pts[k], b = pts[(k + 1) % pts.length];
+    const minX = Math.max(0, Math.floor(Math.min(a[0], b[0]) - r - 1)), maxX = Math.min(width - 1, Math.ceil(Math.max(a[0], b[0]) + r + 1));
+    const minY = Math.max(0, Math.floor(Math.min(a[1], b[1]) - r - 1)), maxY = Math.min(height - 1, Math.ceil(Math.max(a[1], b[1]) + r + 1));
+    const ex = b[0] - a[0], ey = b[1] - a[1];
+    const l2 = ex * ex + ey * ey || 1;
+    for (let y = minY; y <= maxY; y++)
+      for (let x = minX; x <= maxX; x++) {
+        let t = ((x - a[0]) * ex + (y - a[1]) * ey) / l2;
+        t = Math.max(0, Math.min(1, t));
+        const dx = x - (a[0] + ex * t), dy = y - (a[1] + ey * t);
+        if (dx * dx + dy * dy <= r2) data.set(color, (y * width + x) * 4);
+      }
+  }
+  return { width, height, data };
+}
+
+// ---- Texturas de superficies y objetos ----
+
+function noiseTex(size: number, seed: number, base: [number, number, number], amp: [number, number, number], grain: number, oct = [4, 16, 64]): Rgba {
+  const n = tileNoise(size, seed, oct);
+  const r = rng(seed + 1);
+  return make(size, (x, y) => {
+    const v = n[y * size + x] - 0.5;
+    const g = (r() - 0.5) * grain;
+    return [base[0] + v * amp[0] + g, base[1] + v * amp[1] + g, base[2] + v * amp[2] + g];
+  });
+}
+
+export const gravelTexture = () => {
+  const S = 512;
+  const r = rng(31);
+  const base = noiseTex(S, 30, [178, 162, 132], [40, 36, 30], 10, [8, 32]);
+  // piedritas
+  for (let k = 0; k < 9000; k++) {
+    const cx = Math.floor(r() * S), cy = Math.floor(r() * S), rad = 1 + Math.floor(r() * 3);
+    const shade = 120 + r() * 120;
+    for (let dy = -rad; dy <= rad; dy++)
+      for (let dx = -rad; dx <= rad; dx++) {
+        if (dx * dx + dy * dy > rad * rad) continue;
+        const x = (cx + dx + S) % S, y = (cy + dy + S) % S, i = (y * S + x) * 4;
+        base.data[i] = shade; base.data[i + 1] = shade * 0.93; base.data[i + 2] = shade * 0.82;
+      }
+  }
+  return base;
+};
+export const dirtTexture = () => noiseTex(512, 40, [112, 84, 58], [60, 44, 30], 16, [4, 12, 48, 128]);
+export const concreteTexture = () => noiseTex(256, 50, [176, 176, 170], [30, 30, 30], 14);
+export const metalTexture = () => make(64, (_x, y) => { const v = 190 + Math.sin((y / 64) * Math.PI) * 30; return [v, v, v + 4]; });
+export const solidTexture = (c: [number, number, number]) => () => noiseTex(64, 60 + c[0], c, [16, 16, 16], 6, [4]);
+export const foliageTexture = () => noiseTex(256, 70, [52, 86, 40], [40, 60, 30], 30, [8, 32, 64]);
+export const barkTexture = () => noiseTex(64, 80, [92, 70, 50], [30, 24, 18], 20, [4, 16]);
+
+/** Muro de cubiertas: 2 cubiertas por tile (u horizontal), una fila de alto. */
+export const tiresTexture = () => {
+  const S = 128;
+  return make(S, (x, y) => {
+    const cx = (x % 64) - 32, cy = y - 64;
+    const d = Math.hypot(cx, cy * 0.5);
+    if (y < 6 || y > S - 6) return [24, 24, 24];
+    const groove = Math.sin(y * 0.9) > 0.6 ? -8 : 0;
+    if (d < 10) return [12, 12, 12];
+    return [34 + groove, 34 + groove, 36 + groove];
+  });
+};
+
+/** Alambrado: rombos con transparencia (alpha). */
+export const fenceTexture = (): Rgba => {
+  const S = 128;
+  const img = make(S, () => [150, 155, 160, 0]);
+  for (let y = 0; y < S; y++)
+    for (let x = 0; x < S; x++) {
+      const a = (x + y) % 16, b = (x - y + 1024) % 16;
+      if (a < 2 || b < 2) img.data[(y * S + x) * 4 + 3] = 255;
+    }
+  return img;
+};
+
+/** Cartel publicitario: franjas de colores. */
+export const billboardTexture = () => {
+  const S = 256;
+  const cols: [number, number, number][] = [[230, 40, 40], [250, 250, 250], [20, 60, 160], [250, 200, 0]];
+  return make(S, (x, y) => {
+    const band = Math.floor((x / S) * 4);
+    const stripe = y > S * 0.4 && y < S * 0.6;
+    const c = cols[band];
+    return stripe ? [255 - c[0] * 0.6, 255 - c[1] * 0.6, 255 - c[2] * 0.6] : c;
+  });
+};
+
+/** Tablones de madera: vetas a lo largo (u), con juntas cada tanto. */
+export const woodTexture = () => {
+  const S = 256;
+  const n = tileNoise(S, 90, [2, 8, 32]);
+  const r = rng(91);
+  return make(S, (x, y) => {
+    const grain = Math.sin(y * 0.55 + n[y * S + x] * 9) * 10;
+    const joint = x % 128 < 2 ? -40 : 0;
+    const g = (r() - 0.5) * 10;
+    return [150 + grain + joint + g, 108 + grain * 0.8 + joint + g, 70 + grain * 0.5 + joint + g];
+  });
+};

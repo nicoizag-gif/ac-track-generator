@@ -1,0 +1,579 @@
+// Generación de la geometría de la pista a partir de la línea central + DEM.
+import Delaunator from "delaunator";
+import type { HeightSampler } from "./dem";
+import { LocalProjection, type LatLng } from "./geo";
+import { dummyMatrix, type Kn5Dummy, type Kn5MeshData } from "./kn5";
+import {
+  catmullRomClosed,
+  curvatureClosed,
+  gaussianClosed,
+  leftOf,
+  loopLength,
+  minSelfClearance,
+  offsetClosed,
+  resampleClosed,
+  signedArea,
+  smoothClosedPts,
+  tangentsClosed,
+  type V2,
+} from "./path";
+import { pointInPolygon, SegmentIndex } from "./spatial";
+import { MeshBuilder } from "./mesh";
+import { PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type ZoneType } from "./deco";
+import { buildDecoration } from "./objects";
+
+export interface BuildParams {
+  roadWidth: number; // m
+  stripWidth: number; // piano / banquina a cada lado, m
+  smoothing: number; // sigma del suavizado en planta, m
+  elevationSmoothing: number; // sigma del suavizado de altura, m
+  reliefPercent: number; // 100 = relieve real, 0 = plano
+  kerbRadius: number; // radio por debajo del cual se ponen pianos, m
+  terrainMargin: number; // m alrededor del circuito
+  terrainSpacing: number; // m entre puntos de la grilla del terreno
+  blendDistance: number; // m de transición entre la pista y el terreno real
+  gridSlots: number;
+  reverse: boolean;
+  startNear: LatLng | null; // null = automático (mejor recta)
+}
+
+export const DEFAULT_PARAMS: BuildParams = {
+  roadWidth: 12,
+  stripWidth: 1.5,
+  smoothing: 3,
+  elevationSmoothing: 25,
+  reliefPercent: 100,
+  kerbRadius: 180,
+  terrainMargin: 180,
+  terrainSpacing: 6,
+  blendDistance: 35,
+  gridSlots: 12,
+  reverse: false,
+  startNear: null,
+};
+
+export interface TrackBuild {
+  projection: LocalProjection;
+  centerline: { x: number; y: number; z: number }[];
+  meshes: Kn5MeshData[];
+  dummies: Kn5Dummy[];
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  stats: {
+    length: number;
+    elevationMin: number;
+    elevationMax: number;
+    minRadius: number;
+    clockwise: boolean;
+    clearance: number;
+    triangles: number;
+  };
+  warnings: string[];
+  startIndex: number;
+}
+
+const SPACING = 2; // m entre secciones de la pista
+
+function smoothstep(t: number) {
+  t = Math.max(0, Math.min(1, t));
+  return t * t * (3 - 2 * t);
+}
+
+/** Busca la recta más larga (mínima curvatura acumulada) y devuelve el índice para la línea de largada. */
+function autoStartIndex(curv: number[]): number {
+  const n = curv.length;
+  const win = Math.min(Math.floor(n * 0.35), Math.round(300 / SPACING));
+  let best = Infinity, bestI = 0;
+  let acc = 0;
+  for (let k = 0; k < win; k++) acc += Math.abs(curv[k]);
+  for (let i = 0; i < n; i++) {
+    if (acc < best) {
+      best = acc;
+      bestI = i;
+    }
+    acc += Math.abs(curv[(i + win) % n]) - Math.abs(curv[i]);
+  }
+  // línea al 70% de la recta (la grilla queda detrás)
+  return (bestI + Math.round(win * 0.7)) % n;
+}
+
+export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: BuildParams = DEFAULT_PARAMS, deco: DecoItem[] = []): TrackBuild {
+  const warnings: string[] = [];
+  if (controlLatLng.length < 3) throw new Error("Hacen falta al menos 3 puntos para cerrar un circuito.");
+
+  // 1) Proyección y línea central
+  const lat0 = controlLatLng.reduce((s, q) => s + q.lat, 0) / controlLatLng.length;
+  const lng0 = controlLatLng.reduce((s, q) => s + q.lng, 0) / controlLatLng.length;
+  const proj = new LocalProjection({ lat: lat0, lng: lng0 });
+  let ctrl: V2[] = controlLatLng.map((q) => proj.toXZ(q));
+  // eliminar duplicados consecutivos
+  ctrl = ctrl.filter((q, i) => {
+    const prev = ctrl[(i - 1 + ctrl.length) % ctrl.length];
+    return Math.hypot(q[0] - prev[0], q[1] - prev[1]) > 0.5;
+  });
+  if (p.reverse) ctrl.reverse();
+  let pts = catmullRomClosed(ctrl, 1);
+  pts = resampleClosed(pts, SPACING);
+  pts = smoothClosedPts(pts, p.smoothing / SPACING);
+  pts = resampleClosed(pts, SPACING);
+  const n = pts.length;
+  const tans = tangentsClosed(pts);
+  const curv = curvatureClosed(pts);
+  const curvS = gaussianClosed(curv, 2);
+  const length = loopLength(pts);
+  const minRadius = 1 / Math.max(1e-6, Math.max(...curvS.map(Math.abs)));
+  const clockwise = signedArea(pts) > 0; // con Z al sur, área>0 = horario visto en el mapa
+
+  const half = p.roadWidth / 2;
+  const edge = half + p.stripWidth;
+  if (minRadius < edge + 1) warnings.push(`Hay una curva de radio ~${minRadius.toFixed(0)} m, más cerrada que el ancho de la pista: puede quedar deformada. Subí el suavizado o abrí la curva.`);
+  const clearance = minSelfClearance(pts, SPACING, 4 * edge + 20);
+  if (clearance < 2 * edge + 2) warnings.push(`Dos tramos del circuito quedan a ${clearance.toFixed(0)} m: se van a superponer. Los cruces/puentes todavía no están soportados.`);
+
+  // 2) Alturas a lo largo de la línea central
+  const toLL = (x: number, z: number) => proj.toLatLng(x, z);
+  const demAt = (x: number, z: number) => {
+    // pequeño promedio para reducir ruido del DEM
+    const o = 4;
+    return (dem.height(toLL(x, z)) * 2 + dem.height(toLL(x + o, z)) + dem.height(toLL(x - o, z)) + dem.height(toLL(x, z + o)) + dem.height(toLL(x, z - o))) / 6;
+  };
+  const rawH = pts.map((q) => demAt(q[0], q[1]));
+  let hs = gaussianClosed(rawH, p.elevationSmoothing / SPACING);
+  // Escala del relieve alrededor de la altura media de la pista
+  const k = Math.max(0, Math.min(1, (p.reliefPercent ?? 100) / 100));
+  const mean = hs.reduce((a, b) => a + b, 0) / hs.length;
+  hs = hs.map((h) => mean + (h - mean) * k);
+  const base = Math.min(...hs);
+  hs = hs.map((h) => h - base);
+  const demRel = (x: number, z: number) => mean + (demAt(x, z) - mean) * k - base;
+
+  // 3) Offsets laterales
+  const lRoad = offsetClosed(pts, tans, half);
+  const rRoad = offsetClosed(pts, tans, -half);
+  const lEdge = offsetClosed(pts, tans, edge);
+  const rEdge = offsetClosed(pts, tans, -edge);
+
+  // Pianos: donde el radio es chico (con dilatación de ±8 m)
+  const kerb = new Uint8Array(n);
+  const dil = Math.round(8 / SPACING);
+  for (let i = 0; i < n; i++)
+    if (Math.abs(curvS[i]) > 1 / p.kerbRadius) for (let k = -dil; k <= dil; k++) kerb[(i + k + n) % n] = 1;
+  // por lado (izquierda / derecha), con los tramos borrados por la "goma de pianos"
+  const kerbSide = [kerb.slice(), kerb.slice()];
+  // goma (borra) y pincel (pinta), en el orden en que se pusieron: lo último manda
+  for (const it of deco.filter((d): d is LinearItem => d.kind === "linear" && (d.type === "nokerb" || d.type === "addkerb"))) {
+    const i0 = Math.round(it.f0 * n) % n, i1 = Math.round(it.f1 * n) % n;
+    const count = (i1 - i0 + n) % n;
+    const v = it.type === "addkerb" ? 1 : 0;
+    for (let k = 0; k <= count; k++) {
+      const i = (i0 + k) % n;
+      if (it.side >= 0) kerbSide[0][i] = v;
+      if (it.side <= 0) kerbSide[1][i] = v;
+    }
+  }
+
+  // 4) Mallas de la pista
+  const road = new MeshBuilder();
+  const kerbs = new MeshBuilder();
+  const edges = new MeshBuilder();
+  const cum: number[] = [0];
+  for (let i = 1; i <= n; i++) cum.push(cum[i - 1] + Math.hypot(pts[i % n][0] - pts[i - 1][0], pts[i % n][1] - pts[i - 1][1]));
+  const vRoad = (i: number) => cum[i] / 6; // textura de asfalto: 6 m x 6 m
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const ii = i, jj = i + 1; // índices de longitud acumulada (para que la UV no salte al cerrar)
+    const a = road.v(lRoad[i][0], hs[i], lRoad[i][1], 0, vRoad(ii));
+    const b = road.v(rRoad[i][0], hs[i], rRoad[i][1], 2, vRoad(ii));
+    const c = road.v(lRoad[j][0], hs[j], lRoad[j][1], 0, vRoad(jj));
+    const d = road.v(rRoad[j][0], hs[j], rRoad[j][1], 2, vRoad(jj));
+    road.quad(a, b, c, d);
+    // franjas laterales
+    for (const side of [0, 1]) {
+      const inner = side === 0 ? lRoad : rRoad;
+      const outer = side === 0 ? lEdge : rEdge;
+      const isKerb = kerbSide[side][i] && kerbSide[side][j];
+      const mb = isKerb ? kerbs : edges;
+      const vv = (k: number) => (isKerb ? cum[k] / 3 : cum[k] / 12);
+      const a2 = mb.v(inner[i][0], hs[i], inner[i][1], 0, vv(ii));
+      const b2 = mb.v(outer[i][0], hs[i], outer[i][1], 1, vv(ii));
+      const c2 = mb.v(inner[j][0], hs[j], inner[j][1], 0, vv(jj));
+      const d2 = mb.v(outer[j][0], hs[j], outer[j][1], 1, vv(jj));
+      mb.quad(a2, b2, c2, d2);
+    }
+  }
+
+  // 5) Terreno: triangulación de Delaunay con los bordes de la pista
+  const index = new SegmentIndex(pts, hs);
+  const QR = edge + 3 + p.blendDistance + 10;
+  // Calle de boxes: polígono + puntos de borde, a la altura de la pista
+  type Pit = { poly: V2[]; pts: { x: number; z: number; h: number }[]; center: { x: number; z: number; h: number; t: V2 }[]; total: number };
+  const pits: Pit[] = [];
+  for (const it of deco.filter((d): d is LinearItem => d.kind === "linear" && d.type === "pitlane")) {
+    const i0 = Math.round(it.f0 * n) % n, i1 = Math.round(it.f1 * n) % n;
+    const count = (i1 - i0 + n) % n;
+    if (count < 10) continue;
+    const idx = Array.from({ length: count + 1 }, (_, k) => (i0 + k) % n);
+    const cumP = [0];
+    for (let k = 1; k < idx.length; k++) cumP.push(cumP[k - 1] + Math.hypot(pts[idx[k]][0] - pts[idx[k - 1]][0], pts[idx[k]][1] - pts[idx[k - 1]][1]));
+    const total = cumP[cumP.length - 1];
+    const inner: V2[] = [], outer: V2[] = [];
+    const pit: Pit = { poly: [], pts: [], center: [], total };
+    idx.forEach((i, k) => {
+      const lat = pitLateral(cumP[k], total, it.offset, edge);
+      const l = leftOf(tans[i]);
+      const at = (d: number): V2 => [pts[i][0] + l[0] * it.side * d, pts[i][1] + l[1] * it.side * d];
+      const hAt = (d: number) => hs[i] - 0.01 * Math.max(0, d - edge - 3); // casi plana, a nivel de pista
+      const a = at(lat - PIT_WIDTH / 2), b = at(lat + PIT_WIDTH / 2), c = at(lat);
+      inner.push(a); outer.push(b);
+      pit.center.push({ x: c[0], z: c[1], h: hAt(lat), t: tans[i] });
+      for (const d of [lat - PIT_WIDTH / 2, lat - PIT_WIDTH / 4, lat, lat + PIT_WIDTH / 4, lat + PIT_WIDTH / 2]) {
+        const q = at(d);
+        pit.pts.push({ x: q[0], z: q[1], h: hAt(d) });
+      }
+    });
+    pit.poly = [...inner, ...outer.reverse()];
+    pits.push(pit);
+  }
+  const pitAt = (x: number, z: number) => pits.findIndex((pp) => pointInPolygon(x, z, pp.poly));
+
+  // Calles libres (se completan más abajo, después de definir terrainH)
+  type Path = { poly: V2[]; surf: "apron" | "gravel"; center: { x: number; z: number; h: number }[]; pts: { x: number; z: number; h: number }[] };
+  const paths: Path[] = [];
+  const pathH = (x: number, z: number): number | null => {
+    for (const pa of paths) {
+      if (!pointInPolygon(x, z, pa.poly)) continue;
+      let best = Infinity, h = 0;
+      for (const c of pa.center) {
+        const d = (c.x - x) ** 2 + (c.z - z) ** 2;
+        if (d < best) { best = d; h = c.h; }
+      }
+      return h;
+    }
+    return null;
+  };
+
+  const terrainH = (x: number, z: number, near?: { d: number; h: number }) => {
+    const q = near ?? index.nearest(x, z, QR);
+    if (pits.length && isFinite(q.d) && pitAt(x, z) >= 0) return q.h - 0.01 * Math.max(0, q.d - edge - 3);
+    if (paths.length) {
+      const ph = pathH(x, z);
+      if (ph !== null) return ph;
+    }
+    const dem = demRel(x, z);
+    if (!isFinite(q.d)) return dem;
+    const u = q.d - edge;
+    if (u <= 0) return q.h;
+    const shoulder = q.h - 0.03 * Math.min(u, 3);
+    const t = smoothstep((u - 3) / p.blendDistance);
+    return shoulder * (1 - t) + dem * t;
+  };
+
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const q of pts) {
+    minX = Math.min(minX, q[0]); maxX = Math.max(maxX, q[0]);
+    minZ = Math.min(minZ, q[1]); maxZ = Math.max(maxZ, q[1]);
+  }
+  minX -= p.terrainMargin; maxX += p.terrainMargin; minZ -= p.terrainMargin; maxZ += p.terrainMargin;
+
+  const tx: number[] = [], tz: number[] = [], th: number[] = [];
+  const isEdge: boolean[] = [];
+  const occupied = new Set<string>();
+  const occKey = (x: number, z: number) => `${Math.round(x / 1.5)},${Math.round(z / 1.5)}`;
+  const addPt = (x: number, z: number, h: number, edgePt: boolean) => {
+    tx.push(x); tz.push(z); th.push(h); isEdge.push(edgePt);
+    occupied.add(occKey(x, z));
+  };
+  for (let i = 0; i < n; i++) {
+    addPt(lEdge[i][0], lEdge[i][1], hs[i], true);
+    addPt(rEdge[i][0], rEdge[i][1], hs[i], true);
+  }
+  for (const it of deco.filter((d): d is PathItem => d.kind === "path" && d.pts.length >= 2)) {
+    // suavizado de esquinas (Chaikin) y remuestreo cada 2 m
+    let P: V2[] = it.pts.map((q) => proj.toXZ(q));
+    for (let r = 0; r < 3; r++) {
+      const Q: V2[] = [P[0]];
+      for (let i = 0; i < P.length - 1; i++) {
+        const a = P[i], b = P[i + 1];
+        Q.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+      }
+      Q.push(P[P.length - 1]);
+      P = Q;
+    }
+    const R: V2[] = [P[0]];
+    for (let i = 1; i < P.length; i++) {
+      const a = R[R.length - 1], b = P[i];
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const k = Math.floor(L / 2);
+      for (let j = 1; j <= k; j++) R.push([a[0] + ((b[0] - a[0]) * j * 2) / L, a[1] + ((b[1] - a[1]) * j * 2) / L]);
+      if (L - k * 2 > 0.3 || i === P.length - 1) R.push(b);
+    }
+    if (R.length < 2) continue;
+    const raw = R.map((q) => terrainH(q[0], q[1]));
+    // altura suavizada a lo largo (sigma ~10 m), sin cerrar el lazo
+    const sm = raw.map((_, i) => {
+      let acc = 0, w = 0;
+      for (let k = -15; k <= 15; k++) {
+        const j = Math.max(0, Math.min(raw.length - 1, i + k));
+        const ww = Math.exp(-(k * k) / 50);
+        acc += raw[j] * ww;
+        w += ww;
+      }
+      return acc / w;
+    });
+    const half2 = Math.max(1.5, it.width / 2);
+    const left: V2[] = [], right: V2[] = [];
+    const pa: Path = { poly: [], surf: it.type === "gravelroad" ? "gravel" : "apron", center: [], pts: [] };
+    R.forEach((q, i) => {
+      const a = R[Math.max(0, i - 1)], b = R[Math.min(R.length - 1, i + 1)];
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const lx = (b[1] - a[1]) / l, lz = -(b[0] - a[0]) / l;
+      const h = sm[i];
+      pa.center.push({ x: q[0], z: q[1], h });
+      for (const f of [-1, -0.5, 0, 0.5, 1]) pa.pts.push({ x: q[0] + lx * half2 * f, z: q[1] + lz * half2 * f, h });
+      left.push([q[0] + lx * half2, q[1] + lz * half2]);
+      right.push([q[0] - lx * half2, q[1] - lz * half2]);
+    });
+    pa.poly = [...left, ...right.reverse()];
+    paths.push(pa);
+  }
+
+  // Anillos paralelos a la pista (transición suave)
+  const rings = [2.5, 6, 11, 18, 27, 38];
+  for (const rd of rings) {
+    const step = rd < 10 ? 1 : 2;
+    for (let i = 0; i < n; i += step) {
+      for (const sgn of [1, -1]) {
+        const l = leftOf(tans[i]);
+        const x = pts[i][0] + l[0] * sgn * (edge + rd), z = pts[i][1] + l[1] * sgn * (edge + rd);
+        const q = index.nearest(x, z, QR);
+        if (!isFinite(q.d) || Math.abs(q.d - (edge + rd)) > 1.0) continue;
+        if (occupied.has(occKey(x, z))) continue;
+        addPt(x, z, terrainH(x, z, q), false);
+      }
+    }
+  }
+  for (const pp of [...pits, ...paths])
+    for (const q of pp.pts) {
+      if (q.x < minX || q.x > maxX || q.z < minZ || q.z > maxZ) continue;
+      const nq = index.nearest(q.x, q.z, QR);
+      if (nq.d < edge + 1.2) continue;
+      if (occupied.has(occKey(q.x, q.z))) continue;
+      addPt(q.x, q.z, q.h, false);
+    }
+
+  // Zonas de grava / tierra: polígonos en XZ y puntos sobre su contorno (bordes más prolijos)
+  const zones = deco.filter((d) => d.kind === "zone" && d.type !== "forest" && d.poly.length >= 3).map((d) => ({ type: (d as { type: ZoneType }).type, poly: (d as { poly: LatLng[] }).poly.map((q) => proj.toXZ(q)) }));
+  for (const z of zones) {
+    for (let i = 0; i < z.poly.length; i++) {
+      const A = z.poly[i], B = z.poly[(i + 1) % z.poly.length];
+      const L = Math.hypot(B[0] - A[0], B[1] - A[1]);
+      const steps = Math.max(1, Math.ceil(L / 2));
+      for (let k = 0; k < steps; k++) {
+        const x = A[0] + ((B[0] - A[0]) * k) / steps, zz = A[1] + ((B[1] - A[1]) * k) / steps;
+        if (x < minX || x > maxX || zz < minZ || zz > maxZ) continue;
+        const q = index.nearest(x, zz, QR);
+        if (q.d < edge + 1.2) continue;
+        const key = occKey(x, zz);
+        if (occupied.has(key)) continue;
+        addPt(x, zz, terrainH(x, zz, q), false);
+      }
+    }
+  }
+  const zoneAt = (x: number, z: number): ZoneType | "grass" | "pitlane" | "apron" => {
+    if (pits.length && pitAt(x, z) >= 0) return "pitlane";
+    for (const pa of paths) if (pointInPolygon(x, z, pa.poly)) return pa.surf;
+    for (let i = zones.length - 1; i >= 0; i--) if (pointInPolygon(x, z, zones[i].poly)) return zones[i].type === "asphalt" ? "apron" : zones[i].type;
+    return "grass";
+  };
+
+  // Grilla regular
+  const G = p.terrainSpacing;
+  for (let z = minZ; z <= maxZ + 1e-6; z += G)
+    for (let x = minX; x <= maxX + 1e-6; x += G) {
+      const q = index.nearest(x, z, QR);
+      if (q.d < edge + 3) continue; // demasiado cerca del borde de pista
+      const k = occKey(x, z);
+      let near = false;
+      const [kx, kz] = k.split(",").map(Number);
+      for (let dx = -1; dx <= 1 && !near; dx++) for (let dz = -1; dz <= 1 && !near; dz++) if (occupied.has(`${kx + dx},${kz + dz}`)) near = true;
+      if (near) continue;
+      addPt(x, z, terrainH(x, z, q), false);
+    }
+
+  const coords = new Float64Array(tx.length * 2);
+  for (let i = 0; i < tx.length; i++) {
+    coords[i * 2] = tx[i];
+    coords[i * 2 + 1] = tz[i];
+  }
+  const del = new Delaunator(coords);
+  const tris = del.triangles;
+
+  // Polígonos de borde para descartar triángulos sobre la pista
+  const inRoad = (x: number, z: number) => pointInPolygon(x, z, lEdge) !== pointInPolygon(x, z, rEdge);
+
+  // Partir el terreno en bloques de 250 m (mejor para culling de AC)
+  const CHUNK = 250;
+  const chunks = new Map<string, { mb: MeshBuilder; map: Map<number, number>; surf: string }>();
+  let terrainTris = 0;
+  for (let t = 0; t < tris.length; t += 3) {
+    const a = tris[t], b = tris[t + 1], c = tris[t + 2];
+    const cx = (tx[a] + tx[b] + tx[c]) / 3, cz = (tz[a] + tz[b] + tz[c]) / 3;
+    if (isEdge[a] || isEdge[b] || isEdge[c]) {
+      const q = index.nearest(cx, cz, edge + 5);
+      if (q.d < edge + 2 && inRoad(cx, cz)) continue;
+    }
+    const surf = zones.length || pits.length || paths.length ? zoneAt(cx, cz) : "grass";
+    const key = `${surf}|${Math.floor(cx / CHUNK)},${Math.floor(cz / CHUNK)}`;
+    let ch = chunks.get(key);
+    if (!ch) chunks.set(key, (ch = { mb: new MeshBuilder(), map: new Map(), surf }));
+    const loc = [a, b, c].map((g) => {
+      let v = ch!.map.get(g);
+      if (v === undefined) {
+        v = ch!.mb.v(tx[g], th[g], tz[g], tx[g] / 8, tz[g] / 8);
+        ch!.map.set(g, v);
+      }
+      return v;
+    });
+    ch.mb.tri(loc[0], loc[1], loc[2]);
+    terrainTris++;
+  }
+
+  const meshes: Kn5MeshData[] = [];
+  meshes.push(road.toMesh("1ROAD_SUB0", "asphalt"));
+  if (!edges.empty) meshes.push(edges.toMesh("1ROAD_SUB1", "edge"));
+  if (!kerbs.empty) meshes.push(kerbs.toMesh("1KERB_SUB0", "kerb"));
+  let ci = 0;
+  for (const { mb, surf } of chunks.values()) {
+    mb.recomputeNormals();
+    meshes.push(mb.toMesh(`1${surf.toUpperCase()}_SUB${ci++}`, surf));
+  }
+
+  // 6) Paredes invisibles en el perímetro
+  const walls = new MeshBuilder();
+  const perimeter: V2[] = [];
+  const W = 10;
+  for (let x = minX; x < maxX; x += W) perimeter.push([x, minZ]);
+  for (let z = minZ; z < maxZ; z += W) perimeter.push([maxX, z]);
+  for (let x = maxX; x > minX; x -= W) perimeter.push([x, maxZ]);
+  for (let z = maxZ; z > minZ; z -= W) perimeter.push([minX, z]);
+  const cxm = (minX + maxX) / 2, czm = (minZ + maxZ) / 2;
+  for (let i = 0; i < perimeter.length; i++) {
+    const A = perimeter[i], B = perimeter[(i + 1) % perimeter.length];
+    const ha = terrainH(A[0], A[1]), hb = terrainH(B[0], B[1]);
+    const inward: [number, number, number] = [cxm - (A[0] + B[0]) / 2, 0, czm - (A[1] + B[1]) / 2];
+    for (const face of [inward]) {
+      const a = walls.v(A[0], ha + 6, A[1], 0, 0, [face[0], 0, face[2]]);
+      const b = walls.v(B[0], hb + 6, B[1], 1, 0, [face[0], 0, face[2]]);
+      const c = walls.v(A[0], ha - 3, A[1], 0, 1, [face[0], 0, face[2]]);
+      const d = walls.v(B[0], hb - 3, B[1], 1, 1, [face[0], 0, face[2]]);
+      walls.quad(a, b, c, d, face);
+    }
+  }
+  walls.recomputeNormals();
+  meshes.push(walls.toMesh("1WALL_SUB0", "grass", { renderable: false, castShadows: false }));
+
+  // 6b) Decoración (objetos con y sin colisión)
+  if (deco.length) {
+    meshes.push(
+      ...buildDecoration(
+        {
+          pts,
+          tans,
+          proj,
+          edge,
+          terrainH: (x, z) => terrainH(x, z),
+          nearestTrack: (x, z) => {
+            const q = index.nearest(x, z, 5000);
+            if (q.i < 0) return { d: Infinity, dir: [0, -1] };
+            const a = pts[q.i], b = pts[(q.i + 1) % n];
+            const px = a[0] + (b[0] - a[0]) * q.t, pz = a[1] + (b[1] - a[1]) * q.t;
+            const dx = px - x, dz = pz - z, l = Math.hypot(dx, dz) || 1;
+            return { d: q.d, dir: [dx / l, dz / l] };
+          },
+        },
+        deco
+      )
+    );
+  }
+
+  // 7) Línea de largada y objetos lógicos
+  let si = autoStartIndex(curvS);
+  if (p.startNear) {
+    const [sx, sz] = proj.toXZ(p.startNear);
+    let bd = Infinity;
+    pts.forEach((q, i) => {
+      const d = Math.hypot(q[0] - sx, q[1] - sz);
+      if (d < bd) { bd = d; si = i; }
+    });
+  }
+  const startLine = new MeshBuilder();
+  {
+    const i = si;
+    const j = (si + 1) % n; // ~2 m de largo
+    const y0 = hs[i] + 0.02, y1 = hs[j] + 0.02;
+    const a = startLine.v(lRoad[i][0], y0, lRoad[i][1], 0, 0);
+    const b = startLine.v(rRoad[i][0], y0, rRoad[i][1], 1, 0);
+    const c = startLine.v(lRoad[j][0], y1, lRoad[j][1], 0, 1);
+    const d = startLine.v(rRoad[j][0], y1, rRoad[j][1], 1, 1);
+    startLine.quad(a, b, c, d);
+  }
+  meshes.push(startLine.toMesh("START_LINE", "startline", { castShadows: false }));
+
+  const dummies: Kn5Dummy[] = [];
+  const at = (i: number, lateral: number, lift: number): [number, number, number] => {
+    const k = ((i % n) + n) % n;
+    const l = leftOf(tans[k]);
+    return [pts[k][0] + l[0] * lateral, hs[k] + lift, pts[k][1] + l[1] * lateral];
+  };
+  const back = (m: number) => si - Math.round(m / SPACING);
+  for (let g = 0; g < p.gridSlots; g++) {
+    const dist = 10 + g * 8;
+    const lat = (g % 2 === 0 ? 1 : -1) * half * 0.45;
+    const k = ((back(dist) % n) + n) % n;
+    dummies.push({ kind: "dummy", name: `AC_START_${g}`, matrix: dummyMatrix(at(k, lat, 0.5), tans[k]) });
+  }
+  // Boxes: en la calle de boxes si hay; si no, fila detrás de la grilla
+  if (pits.length) {
+    const pp = pits[0];
+    const ramp = Math.min(90, pp.total / 3);
+    const usable = pp.center.filter((_, k) => k * SPACING > ramp + 10 && k * SPACING < pp.total - ramp - 10);
+    const step = Math.max(1, Math.round(10 / SPACING));
+    let g = 0;
+    for (let k = 0; k < usable.length && g < p.gridSlots; k += step, g++) {
+      const c = usable[k];
+      dummies.push({ kind: "dummy", name: `AC_PIT_${g}`, matrix: dummyMatrix([c.x, c.h + 0.5, c.z], c.t) });
+    }
+    if (g < p.gridSlots) warnings.push(`La calle de boxes es corta: entran ${g} boxes (pediste ${p.gridSlots}). Alargala para tener más.`);
+  }
+  for (let g = 0; g < p.gridSlots && !pits.length; g++) {
+    const dist = 10 + p.gridSlots * 8 + 10 + g * 8;
+    const lat = (g % 2 === 0 ? 1 : -1) * half * 0.45;
+    const k = ((back(dist) % n) + n) % n;
+    dummies.push({ kind: "dummy", name: `AC_PIT_${g}`, matrix: dummyMatrix(at(k, lat, 0.5), tans[k]) });
+  }
+  {
+    const k = ((back(Math.min(250, length * 0.2)) % n) + n) % n;
+    dummies.push({ kind: "dummy", name: "AC_HOTLAP_START_0", matrix: dummyMatrix(at(k, 0, 0.5), tans[k]) });
+  }
+  dummies.push({ kind: "dummy", name: "AC_TIME_0_L", matrix: dummyMatrix(at(si, edge + 1, 1), tans[si]) });
+  dummies.push({ kind: "dummy", name: "AC_TIME_0_R", matrix: dummyMatrix(at(si, -(edge + 1), 1), tans[si]) });
+
+  const elevationMax = Math.max(...hs);
+  return {
+    projection: proj,
+    centerline: pts.map((q, i) => ({ x: q[0], y: hs[i], z: q[1] })),
+    meshes,
+    dummies,
+    bounds: { minX, maxX, minZ, maxZ },
+    stats: {
+      length,
+      elevationMin: base,
+      elevationMax: base + elevationMax,
+      minRadius,
+      clockwise,
+      clearance,
+      triangles: meshes.reduce((s, m) => s + m.indices.length / 3, 0),
+    },
+    warnings,
+    startIndex: si,
+  };
+}

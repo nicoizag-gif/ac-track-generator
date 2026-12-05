@@ -1,0 +1,1041 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { MapEditor, type CtrlPoint, type DecoShape } from "./app/MapEditor";
+import { CATALOG, catalog, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PointItem, type WallItem } from "./core/deco";
+import { Preview3D, type PreviewHandle } from "./app/Preview3D";
+import { chainWays, fetchRaceways, geocode, routeBetween, simplify, type OsmWay } from "./app/services";
+import { buildTrack, DEFAULT_PARAMS, type BuildParams, type TrackBuild } from "./core/build";
+import { TerrariumDem } from "./core/dem";
+import { fetchAll, getClient, loadConfig, saveConfig, traducir, upsertRows, type CloudConfig } from "./app/cloud";
+import { buildMultiLayoutZip, buildTrackZip, slugify, type LayoutEntry } from "./core/export";
+import { latToTileY, lngToTileX, LocalProjection, type LatLng } from "./core/geo";
+import { catmullRomClosed, leftOf, loopLength, resampleClosed, smoothClosedPts, tangentsClosed } from "./core/path";
+
+const uid = () => Math.random().toString(36).slice(2, 9);
+const STORE = "ac-trackgen-v1";
+
+interface Saved {
+  points: CtrlPoint[];
+  params: BuildParams;
+  name: string;
+  author: string;
+  city: string;
+  country: string;
+  startId: string | null;
+  deco?: DecoItem[];
+}
+
+// Biblioteca de circuitos (guardada en el navegador)
+const LIB = "ac-trackgen-library-v1";
+type Project = Partial<Saved> & { id: string; updated: number; km?: number };
+interface Library {
+  current: string;
+  projects: Record<string, Project>;
+}
+
+function loadLibrary(): Library {
+  try {
+    const raw = localStorage.getItem(LIB);
+    if (raw) {
+      const lib = JSON.parse(raw) as Library;
+      if (lib.projects?.[lib.current]) return lib;
+    }
+  } catch {
+    /* sin almacenamiento */
+  }
+  // primera vez: migrar el circuito que estaba guardado antes
+  let old: Partial<Saved> = {};
+  try {
+    old = JSON.parse(localStorage.getItem(STORE) ?? "{}");
+  } catch {
+    /* nada */
+  }
+  const id = uid();
+  return { current: id, projects: { [id]: { ...old, id, updated: Date.now() } } };
+}
+
+function saveLibrary(lib: Library) {
+  try {
+    localStorage.setItem(LIB, JSON.stringify(lib));
+  } catch {
+    /* sin almacenamiento */
+  }
+}
+
+function timeAgo(t: number) {
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 1) return "recién";
+  if (m < 60) return `hace ${m} min`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `hace ${h} h`;
+  return `hace ${Math.round(h / 24)} días`;
+}
+
+const segKey = (a: CtrlPoint, b: CtrlPoint) => `${a.lat.toFixed(6)},${a.lng.toFixed(6)}>${b.lat.toFixed(6)},${b.lng.toFixed(6)}`;
+
+export default function App() {
+  const initialLib = useMemo(loadLibrary, []);
+  const saved = initialLib.projects[initialLib.current];
+  const [projId, setProjId] = useState(initialLib.current);
+  const [projects, setProjects] = useState<Record<string, Project>>(initialLib.projects);
+  const [showLib, setShowLib] = useState(false);
+  const [points, setPoints] = useState<CtrlPoint[]>(saved.points ?? []);
+  const [params, setParams] = useState<BuildParams>({ ...DEFAULT_PARAMS, ...saved.params, startNear: null });
+  const [name, setName] = useState(saved.name ?? "Mi circuito");
+  const [author, setAuthor] = useState(saved.author ?? "Nico");
+  const [city, setCity] = useState(saved.city ?? "");
+  const [country, setCountry] = useState(saved.country ?? "Argentina");
+  const [startId, setStartId] = useState<string | null>(saved.startId ?? null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [snapNew, setSnapNew] = useState(false);
+  const [drawing, setDrawing] = useState(true);
+  const [routes, setRoutes] = useState<Record<string, LatLng[] | "error">>({});
+  const [ways, setWays] = useState<OsmWay[]>([]);
+  const [selWays, setSelWays] = useState<Set<number>>(new Set());
+  const [build, setBuild] = useState<TrackBuild | null>(null);
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState("");
+  const [show3D, setShow3D] = useState(false);
+  const [tab, setTab] = useState<"trazado" | "decorar">("trazado");
+  const [deco, setDeco] = useState<DecoItem[]>(saved.deco ?? []);
+  const [tool, setTool] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ f: number; lat: number; ll: LatLng } | null>(null);
+  const [zoneDraft, setZoneDraft] = useState<LatLng[]>([]);
+  const [selDeco, setSelDeco] = useState<string | null>(null);
+  const mapEl = useRef<HTMLDivElement>(null);
+  const editor = useRef<MapEditor | null>(null);
+  const preview = useRef<PreviewHandle | null>(null);
+
+
+  // Mapa
+  const cbRef = useRef({ snapNew, drawing, decoClick: (_p: LatLng) => {} });
+  cbRef.current.snapNew = snapNew;
+  cbRef.current.drawing = drawing;
+  useEffect(() => {
+    const ed = new MapEditor(mapEl.current!, {
+      onAdd: (p, at) =>
+        setPoints((ps) => {
+          const np = { id: uid(), ...p, snap: cbRef.current.snapNew };
+          if (at == null) return [...ps, np];
+          const c = ps.slice();
+          c.splice(at, 0, np);
+          return c;
+        }),
+      onMove: (id, p) => setPoints((ps) => ps.map((q) => (q.id === id ? { ...q, ...p } : q))),
+      onSelect: (id) => setSelected(id),
+      onDelete: (id) => setPoints((ps) => ps.filter((q) => q.id !== id)),
+      onToggleWay: (id) =>
+        setSelWays((s) => {
+          const n = new Set(s);
+          n.has(id) ? n.delete(id) : n.add(id);
+          return n;
+        }),
+      onDecoClick: (p) => cbRef.current.decoClick(p),
+      onDecoSelect: (id) => setSelDeco(id),
+      onDecoMove: (id, p) => setDeco((ds) => ds.map((d) => (d.id === id && d.kind === "point" ? { ...d, lat: p.lat, lng: p.lng } : d))),
+      onDecoDelete: (id) => setDeco((ds) => ds.filter((d) => d.id !== id)),
+    });
+    editor.current = ed;
+    if (saved.points?.length) ed.fitTo(saved.points);
+    return () => ed.destroy();
+  }, []);
+  useEffect(() => {
+    if (editor.current) editor.current.drawing = drawing;
+  }, [drawing]);
+  useEffect(() => editor.current?.setPoints(points, selected), [points, selected]);
+  useEffect(() => editor.current?.setWays(ways, selWays), [ways, selWays]);
+
+  // Tramos por calle: pedir rutas que falten
+  useEffect(() => {
+    const n = points.length;
+    if (n < 2) return;
+    points.forEach((p, i) => {
+      if (!p.snap) return;
+      const prev = points[(i - 1 + n) % n];
+      if (i === 0 && n < 3) return;
+      const k = segKey(prev, p);
+      if (routes[k]) return;
+      setRoutes((r) => ({ ...r, [k]: [] }));
+      routeBetween(prev, p)
+        .then((geo) => setRoutes((r) => ({ ...r, [k]: geo })))
+        .catch(() => setRoutes((r) => ({ ...r, [k]: "error" })));
+    });
+  }, [points]);
+
+  // Recorrido expandido (puntos + geometría de calles)
+  const expanded = useMemo(() => {
+    const n = points.length;
+    const out: LatLng[] = [];
+    points.forEach((p, i) => {
+      if (p.snap && n >= 3) {
+        const r = routes[segKey(points[(i - 1 + n) % n], p)];
+        if (Array.isArray(r) && r.length > 2) out.push(...r.slice(1, -1));
+      }
+      out.push({ lat: p.lat, lng: p.lng });
+    });
+    return out;
+  }, [points, routes]);
+
+  // Vista previa suavizada en el mapa (y geometría para ubicar la decoración)
+  const preview2D = useMemo(() => {
+    if (expanded.length < 3) return { path: expanded, length: 0, geo: null };
+    const proj = new LocalProjection(expanded[0]);
+    let pts = catmullRomClosed(expanded.map((p) => proj.toXZ(p)), 2);
+    pts = resampleClosed(pts, 3);
+    pts = smoothClosedPts(pts, params.smoothing / 3);
+    const tans = tangentsClosed(pts);
+    return { path: pts.map(([x, z]) => proj.toLatLng(x, z)), length: loopLength(pts), geo: { proj, pts, tans } };
+  }, [expanded, params.smoothing]);
+
+  // Guardado automático del circuito actual en la biblioteca
+  useEffect(() => {
+    setProjects((ps) => {
+      const prev = ps[projId];
+      const next: Project = { id: projId, points, params: { ...params, startNear: null }, name, author, city, country, startId, deco, km: preview2D.length, updated: Date.now() };
+      if (prev && JSON.stringify({ ...prev, updated: 0, km: 0 }) === JSON.stringify({ ...next, updated: 0, km: 0 })) return ps;
+      return { ...ps, [projId]: next };
+    });
+  }, [projId, points, params, name, author, city, country, startId, deco, preview2D.length]);
+  useEffect(() => saveLibrary({ current: projId, projects }), [projId, projects]);
+
+  function applyProject(id: string, pr: Partial<Saved>) {
+    setProjId(id);
+    setPoints(pr.points ?? []);
+    setParams({ ...DEFAULT_PARAMS, ...pr.params, startNear: null });
+    setName(pr.name ?? "Mi circuito");
+    if (pr.author) setAuthor(pr.author);
+    setCity(pr.city ?? "");
+    if (pr.country) setCountry(pr.country);
+    setStartId(pr.startId ?? null);
+    setDeco(pr.deco ?? []);
+    setBuild(null);
+    setShow3D(false);
+    setSelected(null);
+    setSelDeco(null);
+    setTool(null);
+    setPending(null);
+    setZoneDraft([]);
+    setTab("trazado");
+    setWays([]);
+    if (pr.points?.length) editor.current?.fitTo(pr.points);
+  }
+
+  function newProject() {
+    const n = Object.keys(projects).length + 1;
+    applyProject(uid(), { name: `Circuito ${n}`, points: [], deco: [] });
+    setShowLib(false);
+    setStatus("Circuito nuevo. Buscá un lugar y empezá a poner puntos. El anterior quedó guardado en 📁 Mis circuitos.");
+  }
+
+  function openFromLib(id: string) {
+    applyProject(id, projects[id]);
+    setShowLib(false);
+    setStatus(`Abriste "${projects[id].name ?? "circuito"}".`);
+  }
+
+  function duplicateProject(id: string) {
+    const nid = uid();
+    const src = projects[id];
+    applyProject(nid, { ...src, name: `${src.name ?? "Circuito"} (copia)` });
+    setShowLib(false);
+  }
+
+  function deleteProject(id: string) {
+    const pr = projects[id];
+    if (!confirm(`¿Borrar "${pr.name ?? "circuito"}"? No se puede deshacer.`)) return;
+    const rest = { ...projects };
+    delete rest[id];
+    markDeleted(id);
+    if (id === projId) {
+      const other = Object.values(rest).sort((a, b) => b.updated - a.updated)[0];
+      setProjects(rest);
+      if (other) applyProject(other.id, other);
+      else applyProject(uid(), { name: "Circuito 1", points: [], deco: [] });
+    } else {
+      setProjects(rest);
+    }
+  }
+
+  // ---------------- Cuenta y sincronización (Supabase) ----------------
+  const [cloudCfg, setCloudCfg] = useState<CloudConfig | null>(loadConfig());
+  const [user, setUser] = useState<string | null>(null);
+  const [syncState, setSyncState] = useState<"off" | "sync" | "ok" | "error">("off");
+  const [cloudMsg, setCloudMsg] = useState("");
+  const [lastSync, setLastSync] = useState<number | null>(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [cfgDraft, setCfgDraft] = useState({ url: "", anonKey: "" });
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
+  const projIdRef = useRef(projId);
+  projIdRef.current = projId;
+  const synced = useRef<Record<string, number>>({});
+  const syncing = useRef(false);
+
+  const TOMBS = "ac-trackgen-tombstones";
+  const loadTombs = (): Record<string, number> => {
+    try {
+      return JSON.parse(localStorage.getItem(TOMBS) ?? "{}");
+    } catch {
+      return {};
+    }
+  };
+  const saveTombs = (t: Record<string, number>) => {
+    try {
+      localStorage.setItem(TOMBS, JSON.stringify(t));
+    } catch {
+      /* nada */
+    }
+  };
+  function markDeleted(id: string) {
+    const t = loadTombs();
+    t[id] = Date.now();
+    saveTombs(t);
+    if (user) upsertRows([{ id, name: null, data: {}, updated: t[id], deleted: true }]).catch(() => {});
+  }
+
+  /** Trae los circuitos de la cuenta y los mezcla con los de este dispositivo (gana el más nuevo). */
+  async function syncAll() {
+    if (syncing.current || !getClient()) return;
+    syncing.current = true;
+    setSyncState("sync");
+    try {
+      const rows = await fetchAll();
+      const local = projectsRef.current;
+      const tombs = loadTombs();
+      const merged: Record<string, Project> = { ...local };
+      const up: Parameters<typeof upsertRows>[0] = [];
+      const remote = new Map(rows.map((r) => [r.id, r]));
+      for (const r of rows) {
+        const l = merged[r.id];
+        if (r.deleted) {
+          if (l && r.updated >= l.updated) delete merged[r.id];
+          continue;
+        }
+        if (tombs[r.id] && tombs[r.id] >= r.updated) {
+          delete merged[r.id];
+          up.push({ id: r.id, name: null, data: {}, updated: tombs[r.id], deleted: true });
+          continue;
+        }
+        if (!l || r.updated > l.updated) merged[r.id] = { ...(r.data as Project), id: r.id, updated: r.updated };
+      }
+      // circuitos vacíos de este dispositivo que no están en la cuenta: no se suben (y se descartan si hay otros)
+      const isEmpty = (p: Project) => !p.points?.length && !p.deco?.length;
+      const hasReal = Object.values(merged).some((p) => !isEmpty(p));
+      for (const l of Object.values(merged)) if (isEmpty(l) && !remote.has(l.id) && hasReal) delete merged[l.id];
+      for (const l of Object.values(merged)) {
+        const r = remote.get(l.id);
+        if (isEmpty(l)) continue;
+        if (!r || (!r.deleted && l.updated > r.updated)) up.push({ id: l.id, name: l.name ?? null, data: l, updated: l.updated, deleted: false });
+      }
+      for (const [id, t] of Object.entries(tombs)) if (!remote.has(id)) up.push({ id, name: null, data: {}, updated: t, deleted: true });
+      await upsertRows(up);
+      saveTombs({});
+      for (const p of Object.values(merged)) synced.current[p.id] = p.updated;
+      setProjects(merged);
+      const cur = projIdRef.current;
+      if (!merged[cur]) {
+        const other = Object.values(merged).sort((a, b) => b.updated - a.updated)[0];
+        if (other) applyProject(other.id, other);
+        else applyProject(uid(), { name: "Circuito 1", points: [], deco: [] });
+      } else if (local[cur]?.updated !== merged[cur].updated) applyProject(cur, merged[cur]);
+      setSyncState("ok");
+      setLastSync(Date.now());
+      setCloudMsg("");
+    } catch (e) {
+      setSyncState("error");
+      setCloudMsg(traducir((e as Error).message));
+    } finally {
+      syncing.current = false;
+    }
+  }
+
+  // Sesión: recuperar al abrir y escuchar cambios
+  useEffect(() => {
+    const sb = getClient();
+    if (!sb) {
+      setUser(null);
+      setSyncState("off");
+      return;
+    }
+    sb.auth.getSession().then(({ data }) => setUser(data.session?.user.email ?? null));
+    const { data: sub } = sb.auth.onAuthStateChange((_ev, session) => setUser(session?.user.email ?? null));
+    return () => sub.subscription.unsubscribe();
+  }, [cloudCfg]);
+
+  // Al entrar: sincronizar todo. Al volver a la pestaña: traer cambios de otros dispositivos.
+  useEffect(() => {
+    if (!user) {
+      setSyncState("off");
+      return;
+    }
+    syncAll();
+    let last = Date.now();
+    const onFocus = () => {
+      if (Date.now() - last > 15000) {
+        last = Date.now();
+        syncAll();
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [user]);
+
+  // Subir cambios (1,5 s después de dejar de editar)
+  useEffect(() => {
+    if (!user) return;
+    const t = setTimeout(async () => {
+      if (syncing.current) return;
+      const changed = Object.values(projects).filter((p) => (synced.current[p.id] ?? 0) < p.updated && (p.points?.length || p.deco?.length));
+      if (!changed.length) return;
+      setSyncState("sync");
+      try {
+        await upsertRows(changed.map((p) => ({ id: p.id, name: p.name ?? null, data: p, updated: p.updated, deleted: false })));
+        for (const p of changed) synced.current[p.id] = p.updated;
+        setSyncState("ok");
+        setLastSync(Date.now());
+        setCloudMsg("");
+      } catch (e) {
+        setSyncState("error");
+        setCloudMsg(traducir((e as Error).message));
+      }
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [projects, user]);
+
+  async function login(mode: "in" | "up") {
+    const sb = getClient();
+    if (!sb) return;
+    setCloudMsg(mode === "in" ? "Entrando…" : "Creando cuenta…");
+    const res = mode === "in" ? await sb.auth.signInWithPassword({ email, password }) : await sb.auth.signUp({ email, password });
+    if (res.error) return setCloudMsg(traducir(res.error.message));
+    setPassword("");
+    if (mode === "up" && !res.data.session) setCloudMsg("Cuenta creada. Te mandamos un mail: tocá el link para confirmarla y después entrá.");
+    else setCloudMsg("");
+  }
+
+  async function logout() {
+    await getClient()?.auth.signOut();
+    synced.current = {};
+    setCloudMsg("Saliste. Tus circuitos siguen en este dispositivo.");
+  }
+
+  function saveServer() {
+    const c = { url: cfgDraft.url.trim().replace(/\/+$/, ""), anonKey: cfgDraft.anonKey.trim() };
+    if (!/^https:\/\/.+/.test(c.url) || c.anonKey.length < 20) return setCloudMsg("Revisá la URL (empieza con https://) y la clave anon.");
+    saveConfig(c);
+    setCloudCfg(c);
+    setCloudMsg("Servidor guardado. Ahora creá tu cuenta o entrá.");
+  }
+
+  const edgeDist = params.roadWidth / 2 + params.stripWidth;
+
+  /** Fracción de vuelta y distancia lateral (con signo, + = izquierda) de un punto del mapa. */
+  function locate(p: LatLng) {
+    const g = preview2D.geo!;
+    const [x, z] = g.proj.toXZ(p);
+    let bi = 0, bd = Infinity;
+    g.pts.forEach((q, i) => {
+      const d = (q[0] - x) ** 2 + (q[1] - z) ** 2;
+      if (d < bd) { bd = d; bi = i; }
+    });
+    const l = leftOf(g.tans[bi]);
+    return { f: bi / g.pts.length, lat: (x - g.pts[bi][0]) * l[0] + (z - g.pts[bi][1]) * l[1] };
+  }
+
+  function linearLine(it: LinearItem): LatLng[] {
+    const g = preview2D.geo;
+    if (!g) return [];
+    const n = g.pts.length;
+    const i0 = Math.round(it.f0 * n) % n, i1 = Math.round(it.f1 * n) % n;
+    const count = (i1 - i0 + n) % n;
+    const out: LatLng[] = [];
+    const total = count * 3; // la vista previa está muestreada cada 3 m
+    for (let k = 0; k <= count; k++) {
+      const i = (i0 + k) % n, l = leftOf(g.tans[i]);
+      const d = it.type === "pitlane" ? pitLateral(k * 3, total, it.offset, edgeDist) : it.offset;
+      out.push(g.proj.toLatLng(g.pts[i][0] + l[0] * it.side * d, g.pts[i][1] + l[1] * it.side * d));
+    }
+    return out;
+  }
+
+  cbRef.current.decoClick = (p: LatLng) => {
+    if (!tool) { setSelDeco(null); setStatus("Primero elegí en la lista de la izquierda qué querés poner (por ejemplo Guardarraíl) y después hacé clic en el mapa."); return; }
+    const c = catalog(tool);
+    if (c.kind === "point") {
+      const manual = ["motorhome", "bus", "truck"].includes(c.type); // los vehículos no se giran solos hacia la pista
+      const it: PointItem = { id: uid(), kind: "point", type: c.type as PointItem["type"], lat: p.lat, lng: p.lng, yaw: manual ? 0 : null, seed: Math.floor(Math.random() * 1e9) };
+      setDeco((d) => [...d, it]);
+      setSelDeco(it.id);
+      setStatus(`✔ Agregado: ${c.label}`);
+      return;
+    }
+    if (c.kind === "path" || c.kind === "wall") {
+      setZoneDraft((z) => [...z, p]);
+      setStatus(`Punto agregado. Seguí marcando y tocá ✅ ${c.kind === "path" ? "Terminar calle" : "Terminar"}.`);
+      return;
+    }
+    if (c.kind === "zone") {
+      if (zoneDraft.length >= 3) {
+        const a = editor.current!.map.latLngToContainerPoint(zoneDraft[0]), b = editor.current!.map.latLngToContainerPoint(p);
+        if (a.distanceTo(b) < 14) return finishZone();
+      }
+      setZoneDraft((z) => [...z, p]);
+      return;
+    }
+    if (!preview2D.geo) return;
+    const loc = locate(p);
+    if (!pending) { setPending({ f: loc.f, lat: loc.lat, ll: p }); setStatus("Inicio marcado ✔. Ahora hacé clic donde termina."); return; }
+    let f0 = pending.f, f1 = loc.f;
+    if ((f1 - f0 + 1) % 1 > 0.5) [f0, f1] = [f1, f0]; // siempre el tramo corto
+    const lat = (pending.lat + loc.lat) / 2;
+    if (c.type === "nokerb" || c.type === "addkerb") {
+      const both = Math.abs(lat) < params.roadWidth / 4;
+      const it: LinearItem = { id: uid(), kind: "linear", type: c.type, f0, f1, side: both ? 0 : lat >= 0 ? 1 : -1, offset: edgeDist - params.stripWidth / 2 };
+      setDeco((d) => [...d, it]);
+      setSelDeco(it.id);
+      setPending(null);
+      setStatus(`✔ Tramo ${c.type === "addkerb" ? "con" : "sin"} piano (${both ? "los dos lados" : lat >= 0 ? "lado izquierdo" : "lado derecho"}). Generá de nuevo para verlo.`);
+      return;
+    }
+    const it: LinearItem = { id: uid(), kind: "linear", type: c.type as LinearItem["type"], f0, f1, side: lat >= 0 ? 1 : -1, offset: Math.min(120, Math.max(c.type === "pitlane" ? edgeDist + PIT_WIDTH / 2 + 3 : edgeDist + 1, Math.round(Math.abs(lat)))) };
+    setDeco((d) => [...d, it]);
+    setSelDeco(it.id);
+    setPending(null);
+    setStatus(`✔ Agregado: ${c.label}`);
+  };
+
+  function finishZone() {
+    if (!tool) return;
+    const c = catalog(tool);
+    const id = uid();
+    if (c.kind === "path") {
+      if (zoneDraft.length < 2) return;
+      setDeco((d) => [...d, { id, kind: "path", type: c.type as "road" | "gravelroad", pts: zoneDraft, width: c.type === "gravelroad" ? 5 : 8 }]);
+      setZoneDraft([]);
+      setSelDeco(id);
+      setStatus(`✔ Agregado: ${c.label}`);
+      return;
+    }
+    if (c.kind === "wall") {
+      if (zoneDraft.length < 2) return;
+      setDeco((d) => [...d, { id, kind: "wall", type: c.type as WallItem["type"], pts: zoneDraft }]);
+      setZoneDraft([]);
+      setSelDeco(id);
+      setStatus(`✔ Agregado: ${c.label}. Si querés otro tramo, seguí haciendo clics.`);
+      return;
+    }
+    if (zoneDraft.length < 3) return;
+    setDeco((d) => [...d, { id, kind: "zone", type: c.type as "gravel" | "dirt" | "asphalt" | "forest", poly: zoneDraft, ...(c.type === "forest" ? { spacing: 8 } : {}) }]);
+    setZoneDraft([]);
+    setSelDeco(id);
+  }
+
+  function pickTool(t: string | null) {
+    setTool(t);
+    setPending(null);
+    setZoneDraft([]);
+  }
+
+  useEffect(() => editor.current?.setMode(tab === "decorar" ? "deco" : "track"), [tab]);
+  useEffect(() => {
+    const shapes: DecoShape[] = deco.map((d) => {
+      const c = catalog(d.type);
+      const base = { id: d.id, kind: d.kind === "path" || d.kind === "wall" ? ("linear" as const) : d.kind, color: c.color, icon: c.icon, label: c.label, selected: d.id === selDeco };
+      if (d.kind === "linear") return { ...base, line: linearLine(d) };
+      if (d.kind === "path" || d.kind === "wall") return { ...base, line: d.pts };
+      if (d.kind === "zone") return { ...base, poly: d.poly };
+      return { ...base, at: { lat: (d as PointItem).lat, lng: (d as PointItem).lng } };
+    });
+    editor.current?.setDeco(shapes, { line: zoneDraft.length ? zoneDraft : undefined, dots: pending ? [pending.ll] : zoneDraft }, !!tool);
+  }, [deco, selDeco, preview2D, zoneDraft, pending, tab, tool]);
+
+  const startPoint = points.find((p) => p.id === startId) ?? null;
+  useEffect(() => editor.current?.setPath(preview2D.path, startPoint), [preview2D, startPoint]);
+
+  const pendingRoutes = points.some((p, i) => {
+    if (!p.snap || points.length < 3) return false;
+    const r = routes[segKey(points[(i - 1 + points.length) % points.length], p)];
+    return !r || (Array.isArray(r) && r.length === 0);
+  });
+  const failedRoutes = points.filter((p, i) => p.snap && points.length >= 3 && routes[segKey(points[(i - 1 + points.length) % points.length], p)] === "error").length;
+
+  /** Baja la elevación de la zona de un recorrido. */
+  async function loadDemFor(path: LatLng[], margin: number) {
+    const lats = path.map((p) => p.lat), lngs = path.map((p) => p.lng);
+    const pad = (margin + 80) / 111320;
+    const padLng = pad / Math.cos((lats[0] * Math.PI) / 180);
+    const bbox = { south: Math.min(...lats) - pad, north: Math.max(...lats) + pad, west: Math.min(...lngs) - padLng, east: Math.max(...lngs) + padLng };
+    let z = 15;
+    const count = (z: number) => (Math.floor(lngToTileX(bbox.east, z)) - Math.floor(lngToTileX(bbox.west, z)) + 3) * (Math.floor(latToTileY(bbox.south, z)) - Math.floor(latToTileY(bbox.north, z)) + 3);
+    while (z > 10 && count(z) > 40) z--;
+    return TerrariumDem.load(bbox, z);
+  }
+
+  /** Recorrido completo de un circuito guardado (con tramos por calle). */
+  async function expandProject(ps: CtrlPoint[]): Promise<LatLng[]> {
+    const n = ps.length;
+    const out: LatLng[] = [];
+    for (let i = 0; i < n; i++) {
+      const p = ps[i];
+      if (p.snap && n >= 3) {
+        const prev = ps[(i - 1 + n) % n];
+        let r = routes[segKey(prev, p)];
+        if (!Array.isArray(r) || !r.length) {
+          try {
+            r = await routeBetween(prev, p);
+          } catch {
+            r = [];
+          }
+        }
+        if (Array.isArray(r) && r.length > 2) out.push(...r.slice(1, -1));
+      }
+      out.push({ lat: p.lat, lng: p.lng });
+    }
+    return out;
+  }
+
+  const [variantMode, setVariantMode] = useState(false);
+  const [variantSel, setVariantSel] = useState<Set<string>>(new Set());
+  const [variantName, setVariantName] = useState("Mi circuito con variantes");
+
+  async function exportVariants() {
+    const chosen = Object.values(projects).filter((p) => variantSel.has(p.id) && (p.points?.length ?? 0) >= 3);
+    if (chosen.length < 2) return setStatus("Elegí al menos 2 circuitos (con 3 puntos o más) para armar las variantes.");
+    setBusy(true);
+    try {
+      const layouts: LayoutEntry[] = [];
+      const used = new Set<string>();
+      for (const [k, pr] of chosen.entries()) {
+        setStatus(`Variante ${k + 1}/${chosen.length}: ${pr.name}… (bajando elevación y armando geometría)`);
+        const pathLL = await expandProject(pr.points!);
+        const prm = { ...DEFAULT_PARAMS, ...pr.params };
+        const dem = await loadDemFor(pathLL, prm.terrainMargin);
+        const st = pr.points!.find((q) => q.id === pr.startId);
+        const b = buildTrack(pathLL, dem, { ...prm, startNear: st ? { lat: st.lat, lng: st.lng } : null }, pr.deco ?? []);
+        let id = slugify(pr.name ?? `variante_${k + 1}`);
+        while (used.has(id)) id += "_b";
+        used.add(id);
+        layouts.push({ build: b, roadWidth: prm.roadWidth, meta: { name: `${variantName} - ${pr.name}`, folder: id, author: pr.author ?? author, city: pr.city ?? "", country: pr.country ?? country, description: `Variante "${pr.name}". ${(b.stats.length / 1000).toFixed(2)} km.` } });
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      setStatus("Armando ZIP…");
+      const folder = slugify(variantName);
+      const { blob } = await buildMultiLayoutZip(folder, layouts);
+      const url = URL.createObjectURL(new Blob([blob as BlobPart], { type: "application/zip" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${folder}.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      setStatus(`Descargado ${folder}.zip con ${layouts.length} variantes. Arrastralo a Content Manager: al elegir la pista vas a ver las variantes abajo.`);
+    } catch (e) {
+      setStatus(`Error: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function generate() {
+    if (expanded.length < 3) return setStatus("Poné al menos 3 puntos.");
+    setBusy(true);
+    try {
+      const lats = expanded.map((p) => p.lat), lngs = expanded.map((p) => p.lng);
+      const pad = (params.terrainMargin + 80) / 111320;
+      const padLng = pad / Math.cos((lats[0] * Math.PI) / 180);
+      const bbox = { south: Math.min(...lats) - pad, north: Math.max(...lats) + pad, west: Math.min(...lngs) - padLng, east: Math.max(...lngs) + padLng };
+      // zoom más alto que entre en ~40 tiles
+      let z = 15;
+      const count = (z: number) => (Math.floor(lngToTileX(bbox.east, z)) - Math.floor(lngToTileX(bbox.west, z)) + 3) * (Math.floor(latToTileY(bbox.south, z)) - Math.floor(latToTileY(bbox.north, z)) + 3);
+      while (z > 10 && count(z) > 40) z--;
+      setStatus(`Bajando elevación (zoom ${z})…`);
+      const dem = await TerrariumDem.load(bbox, z, (d, t) => setStatus(`Bajando elevación ${d}/${t}…`));
+      setStatus("Generando geometría…");
+      await new Promise((r) => setTimeout(r, 30));
+      const b = buildTrack(expanded, dem, { ...params, startNear: startPoint ? { lat: startPoint.lat, lng: startPoint.lng } : null }, deco);
+      setBuild(b);
+      setShow3D(true);
+      setStatus(`Listo: ${(b.stats.length / 1000).toFixed(2)} km, desnivel ${(b.stats.elevationMax - b.stats.elevationMin).toFixed(1)} m.`);
+    } catch (e) {
+      setStatus(`Error: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function download() {
+    if (!build) return;
+    setBusy(true);
+    try {
+      setStatus("Armando kn5 y ZIP…");
+      // la foto de preview sale de la vista 3D: si está cerrada, se abre un momento
+      const was3D = show3D;
+      if (!preview.current) {
+        setShow3D(true);
+        for (let i = 0; i < 40 && !preview.current; i++) await new Promise((r) => setTimeout(r, 50));
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      const shot = await preview.current?.screenshot();
+      if (!was3D) setShow3D(false);
+      const folder = slugify(name);
+      const { blob } = await buildTrackZip(build, { name, folder, author, city, country, description: `Generado con AC Track Generator. ${(build.stats.length / 1000).toFixed(2)} km.` }, params.roadWidth, shot);
+      const url = URL.createObjectURL(new Blob([blob as BlobPart], { type: "application/zip" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${folder}.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      setStatus(`Descargado ${folder}.zip (${(blob.length / 1e6).toFixed(1)} MB). Arrastralo a Content Manager.`);
+    } catch (e) {
+      setStatus(`Error: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function findRaceways() {
+    setStatus("Buscando autódromos en OSM…");
+    try {
+      const w = await fetchRaceways(editor.current!.bbox());
+      setWays(w);
+      setSelWays(new Set());
+      setStatus(w.length ? `${w.length} tramos de autódromo encontrados. Tocá los que formen el circuito y después "Usar seleccionados".` : "No hay autódromos (highway=raceway) en esta vista. Acercate o dibujalo a mano.");
+    } catch (e) {
+      setStatus(`Error: ${(e as Error).message}`);
+    }
+  }
+
+  function useSelectedWays() {
+    const chosen = ways.filter((w) => selWays.has(w.id)).map((w) => w.coords);
+    if (!chosen.length) return setStatus("Seleccioná al menos un tramo.");
+    const chain = simplify(chainWays(chosen), 1.0);
+    setPoints(chain.map((p) => ({ id: uid(), lat: p.lat, lng: p.lng, snap: false })));
+    setStartId(null);
+    setWays([]);
+    setSelWays(new Set());
+    setStatus(`Circuito importado con ${chain.length} puntos. Podés arrastrarlos para corregir.`);
+  }
+
+  async function doSearch(e: React.FormEvent) {
+    e.preventDefault();
+    const r = await geocode(search);
+    if (r) editor.current?.map.setView([r.lat, r.lng], 16);
+    else setStatus("No encontré ese lugar.");
+  }
+
+  function saveProject() {
+    const data = JSON.stringify({ points, params, name, author, city, country, startId, deco }, null, 2);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([data], { type: "application/json" }));
+    a.download = `${slugify(name)}.trackgen.json`;
+    a.click();
+  }
+
+  function openProject(f: File) {
+    f.text().then((t) => {
+      const j = JSON.parse(t) as Saved;
+      applyProject(uid(), j);
+      setStatus(`Importaste "${j.name ?? "circuito"}" como circuito nuevo.`);
+    });
+  }
+
+  const sel = points.find((p) => p.id === selected);
+  const sd = deco.find((d) => d.id === selDeco);
+  const updDeco = (id: string, patch: Partial<DecoItem>) => setDeco((ds) => ds.map((d) => (d.id === id ? ({ ...d, ...patch } as DecoItem) : d)));
+  const toolEntry = tool ? catalog(tool) : null;
+
+  function DecoPanel() {
+    const group = (section: string, title: string, hint: string) => (
+      <section>
+        <h2>{title}</h2>
+        <p className="hint">{hint}</p>
+        <div className="tools">
+          {CATALOG.filter((c) => c.section === section && !c.hidden).map((c) => (
+            <button key={c.type} className={tool === c.type ? "on" : ""} onClick={() => pickTool(tool === c.type ? null : c.type)}>
+              <span className="ic">{c.icon}</span> {c.label}
+            </button>
+          ))}
+        </div>
+      </section>
+    );
+    return (
+      <>
+        <p className="hint"><b>Cómo se usa:</b> 1) tocá un objeto de la lista (queda amarillo) · 2) hacé clic en el mapa.</p>
+        <p className="hint">💡 Acercá bien el mapa con la ruedita antes de poner cosas: así quedan a la distancia justa de la pista.</p>
+        {group("esencial", "Esenciales · con colisión", "Si el auto los choca, frena. Van al borde de la pista.")}
+        {group("decorativo", "Decorativos · sin colisión", "Sólo para ver: el auto los atraviesa, ponelos lejos de la pista.")}
+        {group("superficie", "Superficies", "Cambian el piso: la grava frena mucho, la tierra patina.")}
+        {group("herramienta", "Herramientas", "Para corregir lo que genera la app.")}
+        {toolEntry && (
+          <div className="selbox">
+            <b>{toolEntry.icon} {toolEntry.label}</b>
+            <p className="hint">{toolEntry.help}</p>
+            {pending && <p>✔ Inicio marcado. Ahora hacé clic donde termina.</p>}
+            {zoneDraft.length > 0 && (
+              <div className="btns">
+                <span>{zoneDraft.length} puntos</span>
+                <button onClick={finishZone} disabled={zoneDraft.length < (toolEntry.kind === "zone" ? 3 : 2)}>✅ {toolEntry.kind === "path" ? "Terminar calle" : toolEntry.kind === "wall" ? "Terminar" : "Terminar zona"}</button>
+                <button onClick={() => setZoneDraft([])}>Cancelar</button>
+              </div>
+            )}
+            <button onClick={() => pickTool(null)}>Listo (soltar herramienta)</button>
+          </div>
+        )}
+        {sd && (
+          <div className="selbox">
+            <b>Seleccionado: {catalog(sd.type).icon} {catalog(sd.type).label}</b>
+            {sd.kind === "linear" && (sd.type === "nokerb" || sd.type === "addkerb") && (
+              <div className="btns">
+                <span>Lado:</span>
+                {([[1, "Izquierdo"], [-1, "Derecho"], [0, "Ambos"]] as const).map(([v, l]) => (
+                  <button key={l} className={sd.side === v ? "on" : ""} onClick={() => updDeco(sd.id, { side: v })}>{l}</button>
+                ))}
+              </div>
+            )}
+            {sd.kind === "wall" && ["mhrow", "busrow", "truckrow"].includes(sd.type) && (
+              <button onClick={() => updDeco(sd.id, { flip: !sd.flip })}>⇄ Dar vuelta los vehículos</button>
+            )}
+            {sd.kind === "zone" && sd.type === "forest" && (
+              <label className="row">
+                <span>Distancia entre árboles</span>
+                <input type="range" min={4} max={25} step={1} value={sd.spacing ?? 8} onChange={(e) => updDeco(sd.id, { spacing: +e.target.value })} />
+                <b>{sd.spacing ?? 8} m</b>
+              </label>
+            )}
+            {sd.kind === "linear" && sd.type !== "nokerb" && sd.type !== "addkerb" && (
+              <>
+                <label className="row">
+                  <span>Distancia al centro</span>
+                  <input type="range" min={Math.ceil(edgeDist + 0.5)} max={120} step={0.5} value={sd.offset} onChange={(e) => updDeco(sd.id, { offset: +e.target.value })} />
+                  <b>{sd.offset} m</b>
+                </label>
+                <button onClick={() => updDeco(sd.id, { side: (sd.side === 1 ? -1 : 1) as 1 | -1 })}>⇄ Pasar al otro lado</button>
+              </>
+            )}
+            {sd.kind === "path" && (
+              <label className="row">
+                <span>Ancho</span>
+                <input type="range" min={3} max={30} step={0.5} value={sd.width} onChange={(e) => updDeco(sd.id, { width: +e.target.value })} />
+                <b>{sd.width} m</b>
+              </label>
+            )}
+            {sd.kind === "point" && (
+              <>
+                <label className="check">
+                  <input type="checkbox" checked={sd.yaw == null} onChange={(e) => updDeco(sd.id, { yaw: e.target.checked ? null : 0 })} /> Mirar hacia la pista
+                </label>
+                {sd.yaw != null && (
+                  <label className="row">
+                    <span>Rotación</span>
+                    <input type="range" min={0} max={355} step={5} value={sd.yaw} onChange={(e) => updDeco(sd.id, { yaw: +e.target.value })} />
+                    <b>{sd.yaw}°</b>
+                  </label>
+                )}
+                <p className="hint">Arrastralo en el mapa para moverlo.</p>
+              </>
+            )}
+            <div className="btns">
+              <button onClick={() => { setDeco(deco.filter((d) => d.id !== sd.id)); setSelDeco(null); }}>🗑 Borrar</button>
+            </div>
+          </div>
+        )}
+        <section>
+          <p className="stat">
+            {deco.length} objetos · clic en uno para editarlo · clic derecho para borrar
+          </p>
+          {deco.length > 0 && <button onClick={() => { if (confirm("¿Borrar toda la decoración?")) { setDeco([]); setSelDeco(null); } }}>Borrar toda la decoración</button>}
+          <p className="hint">Cuando termines, tocá <b>Generar</b> de nuevo para ver todo en 3D.</p>
+        </section>
+      </>
+    );
+  }
+
+  const num = (k: keyof BuildParams, label: string, min: number, max: number, step: number, unit = "m") => (
+    <label className="row">
+      <span>{label}</span>
+      <input type="range" min={min} max={max} step={step} value={params[k] as number} onChange={(e) => setParams({ ...params, [k]: +e.target.value })} />
+      <b>
+        {params[k] as number} {unit}
+      </b>
+    </label>
+  );
+
+  return (
+    <div className="app">
+      <aside>
+        <h1>AC Track Generator</h1>
+        <div className="account">
+          {!cloudCfg && (
+            <details>
+              <summary>👤 Cuenta (sincronizar entre dispositivos)</summary>
+              <p className="hint">Falta conectar el servidor (Supabase). Pegá la URL del proyecto y la clave pública "anon".</p>
+              <label className="row"><span>URL</span><input placeholder="https://xxxx.supabase.co" value={cfgDraft.url} onChange={(e) => setCfgDraft({ ...cfgDraft, url: e.target.value })} /></label>
+              <label className="row"><span>Clave anon</span><input value={cfgDraft.anonKey} onChange={(e) => setCfgDraft({ ...cfgDraft, anonKey: e.target.value })} /></label>
+              <button onClick={saveServer}>Guardar servidor</button>
+            </details>
+          )}
+          {cloudCfg && !user && (
+            <details open>
+              <summary>👤 Entrar a tu cuenta</summary>
+              <form onSubmit={(e) => { e.preventDefault(); login("in"); }}>
+                <input type="email" placeholder="mail" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+                <input type="password" placeholder="contraseña" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                <div className="btns">
+                  <button type="submit" className="on">Entrar</button>
+                  <button type="button" onClick={() => login("up")}>Crear cuenta</button>
+                </div>
+              </form>
+              {!import.meta.env.VITE_SUPABASE_URL && <button className="link" onClick={() => { saveConfig(null); setCloudCfg(null); }}>cambiar servidor</button>}
+            </details>
+          )}
+          {cloudCfg && user && (
+            <div className="logged">
+              <span>
+                👤 {user} · {syncState === "sync" ? "☁ sincronizando…" : syncState === "error" ? "⚠ sin sincronizar" : lastSync ? "☁ al día" : "☁"}
+              </span>
+              <button onClick={() => syncAll()} title="Sincronizar ahora">↻</button>
+              <button onClick={logout}>Salir</button>
+            </div>
+          )}
+          {cloudMsg && <p className="hint warnmsg">{cloudMsg}</p>}
+        </div>
+        <div className="libbar">
+          <button onClick={() => setShowLib(!showLib)}>📁 Mis circuitos ({Object.keys(projects).length})</button>
+          <button onClick={newProject}>➕ Nuevo</button>
+        </div>
+        <p className="current">Editando: <b>{name}</b></p>
+        {showLib && (
+          <div className="lib">
+            {Object.values(projects)
+              .sort((a, b) => b.updated - a.updated)
+              .map((pr) => (
+                <div key={pr.id} className={`libitem ${pr.id === projId ? "cur" : ""}`}>
+                  {variantMode && (
+                    <input type="checkbox" checked={variantSel.has(pr.id)} onChange={(e) => setVariantSel((sv) => { const nn = new Set(sv); e.target.checked ? nn.add(pr.id) : nn.delete(pr.id); return nn; })} />
+                  )}
+                  <div style={{ flex: 1 }}>
+                    <b>{pr.name ?? "Sin nombre"}</b>
+                    <small>
+                      {((pr.km ?? 0) / 1000).toFixed(2)} km · {pr.points?.length ?? 0} puntos · {pr.deco?.length ?? 0} objetos · {timeAgo(pr.updated)}
+                    </small>
+                  </div>
+                  <div className="btns">
+                    {pr.id === projId ? <span className="tag">abierto</span> : <button onClick={() => openFromLib(pr.id)}>Abrir</button>}
+                    <button title="Duplicar" onClick={() => duplicateProject(pr.id)}>⧉</button>
+                    <button title="Borrar" onClick={() => deleteProject(pr.id)}>🗑</button>
+                  </div>
+                </div>
+              ))}
+            <div className="variants">
+              <button onClick={() => { setVariantMode(!variantMode); setVariantSel(new Set()); }}>🧩 {variantMode ? "Cancelar variantes" : "Pista con variantes (opcional)"}</button>
+              {variantMode && (
+                <>
+                  <p className="hint">Tildá los circuitos que van juntos: cada uno va a ser una variante (layout) de la misma pista en Content Manager.</p>
+                  <label className="row"><span>Nombre de la pista</span><input value={variantName} onChange={(e) => setVariantName(e.target.value)} /></label>
+                  <button className="primary" disabled={busy || variantSel.size < 2} onClick={exportVariants}>📦 Generar y descargar ({variantSel.size} variantes)</button>
+                </>
+              )}
+            </div>
+            <p className="hint">Se guardan solos en este navegador. Para tener una copia aparte (o pasarlos a otra compu) usá 💾 Guardar proyecto.</p>
+          </div>
+        )}
+        <form onSubmit={doSearch} className="search">
+          <input placeholder="Buscar lugar (ej: Autódromo de Buenos Aires)" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <button>Ir</button>
+        </form>
+
+        <div className="tabs">
+          <button className={tab === "trazado" ? "on" : ""} onClick={() => { setTab("trazado"); pickTool(null); setShow3D(false); }}>1 · Trazado</button>
+          <button className={tab === "decorar" ? "on" : ""} onClick={() => { setTab("decorar"); setShow3D(false); }} disabled={points.length < 3}>2 · Decorar {deco.length > 0 && `(${deco.length})`}</button>
+        </div>
+        {tab === "decorar" && DecoPanel()}
+        {tab === "trazado" && (<>
+        <section>
+          <h2>1. Trazado</h2>
+          <div className="seg">
+            <button className={drawing ? "on" : ""} onClick={() => setDrawing(true)}>✏️ Agregar puntos</button>
+            <button className={!drawing ? "on" : ""} onClick={() => setDrawing(false)}>✋ Sólo mover</button>
+          </div>
+          <label className="check">
+            <input type="checkbox" checked={snapNew} onChange={(e) => setSnapNew(e.target.checked)} /> Los puntos nuevos siguen calles (OSRM)
+          </label>
+          <p className="hint">Clic en el mapa agrega un punto (cerca del trazado lo inserta). Arrastrá para mover, clic derecho para borrar, clic para opciones del punto.</p>
+          {sel && (
+            <div className="selbox">
+              <b>Punto {points.indexOf(sel) + 1}</b>
+              <label className="check">
+                <input type="checkbox" checked={sel.snap} onChange={(e) => setPoints(points.map((p) => (p.id === sel.id ? { ...p, snap: e.target.checked } : p)))} /> El tramo que llega acá sigue calles
+              </label>
+              <div className="btns">
+                <button onClick={() => setStartId(sel.id)}>🏁 Largada acá</button>
+                <button onClick={() => { setPoints(points.filter((p) => p.id !== sel.id)); setSelected(null); }}>🗑 Borrar</button>
+              </div>
+            </div>
+          )}
+          <div className="btns">
+            <button onClick={findRaceways}>🔎 Autódromos de OSM en la vista</button>
+            {ways.length > 0 && <button onClick={useSelectedWays}>✅ Usar seleccionados ({selWays.size})</button>}
+          </div>
+          <div className="btns">
+            <button onClick={() => setPoints([...points].reverse())} disabled={points.length < 3}>⇄ Invertir sentido</button>
+            <button onClick={() => { if (confirm("¿Borrar todos los puntos?")) { setPoints([]); setStartId(null); setBuild(null); } }}>Limpiar</button>
+          </div>
+          <p className="stat">
+            {points.length} puntos · {(preview2D.length / 1000).toFixed(2)} km {startId ? "· largada fijada" : "· largada automática (recta más larga)"}
+            {pendingRoutes && " · trazando calles…"}
+            {failedRoutes > 0 && ` · ⚠ ${failedRoutes} tramo(s) por calle fallaron (quedan rectos)`}
+          </p>
+        </section>
+
+        <section>
+          <h2>2. Parámetros</h2>
+          {num("roadWidth", "Ancho de pista", 6, 20, 0.5)}
+          {num("stripWidth", "Pianos / banquina", 0.5, 3, 0.1)}
+          {num("smoothing", "Suavizado en planta", 0, 20, 0.5)}
+          {num("elevationSmoothing", "Suavizado de altura", 5, 80, 1)}
+          {num("reliefPercent", "Relieve", 0, 100, 5, "%")}
+          {num("kerbRadius", "Pianos si radio <", 40, 400, 10)}
+          {num("terrainMargin", "Terreno alrededor", 60, 400, 10)}
+          {num("gridSlots", "Lugares de grilla", 2, 30, 1, "")}
+        </section>
+
+        <section>
+          <h2>3. Datos</h2>
+          <label className="row"><span>Nombre</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <label className="row"><span>Autor</span><input value={author} onChange={(e) => setAuthor(e.target.value)} /></label>
+          <label className="row"><span>Ciudad</span><input value={city} onChange={(e) => setCity(e.target.value)} /></label>
+          <label className="row"><span>País</span><input value={country} onChange={(e) => setCountry(e.target.value)} /></label>
+          <p className="hint">Carpeta: <code>content/tracks/{slugify(name)}</code></p>
+        </section>
+        </>)}
+
+        <section className="actions">
+          <button className="primary" disabled={busy || points.length < 3 || pendingRoutes} onClick={generate}>⛰ Generar con elevación real</button>
+          <button className="primary" disabled={busy || !build} onClick={download}>📦 Descargar ZIP para Content Manager</button>
+          {build && <button onClick={() => setShow3D(!show3D)}>{show3D ? "Ver mapa" : "Ver 3D"}</button>}
+          {build && tab === "trazado" && <button onClick={() => { setTab("decorar"); setShow3D(false); }}>Siguiente: decorar →</button>}
+          <div className="btns">
+            <button onClick={saveProject}>💾 Guardar proyecto</button>
+            <label className="filebtn">📂 Abrir<input type="file" accept=".json" onChange={(e) => e.target.files?.[0] && openProject(e.target.files[0])} /></label>
+          </div>
+        </section>
+        {status && <p className="status">{status}</p>}
+        {build && (
+          <div className="stats">
+            <div>Largo: <b>{(build.stats.length / 1000).toFixed(3)} km</b></div>
+            <div>Altura: <b>{build.stats.elevationMin.toFixed(0)}–{build.stats.elevationMax.toFixed(0)} m s.n.m.</b></div>
+            <div>Radio mínimo: <b>{build.stats.minRadius.toFixed(0)} m</b></div>
+            <div>Sentido: <b>{build.stats.clockwise ? "horario" : "antihorario"}</b></div>
+            <div>Triángulos: <b>{build.stats.triangles.toLocaleString("es-AR")}</b></div>
+            {build.warnings.map((w) => <div key={w} className="warn">⚠ {w}</div>)}
+          </div>
+        )}
+      </aside>
+      <main>
+        {status && !(show3D && build) && <div className="mapstatus">{status}</div>}
+        <div ref={mapEl} className="map" style={{ visibility: show3D && build ? "hidden" : "visible" }} />
+        {show3D && build && <Preview3D build={build} handleRef={preview} />}
+      </main>
+    </div>
+  );
+}
