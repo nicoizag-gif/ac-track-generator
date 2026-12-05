@@ -2,6 +2,7 @@
 import JSZip from "jszip";
 import type { TrackBuild } from "./build";
 import { writeKn5, type Kn5Material, type Kn5Texture } from "./kn5";
+import { buildAiLine } from "./ailine";
 import { MATERIALS } from "./materials";
 import { drawLoop, toPng } from "./textures";
 
@@ -231,7 +232,7 @@ async function finish(zip: JSZip) {
   return { blob, files };
 }
 
-export async function buildTrackZip(build: TrackBuild, meta: TrackMeta, roadWidth: number, previewPng?: Uint8Array): Promise<{ blob: Uint8Array; files: string[] }> {
+export async function buildTrackZip(build: TrackBuild, meta: TrackMeta, roadWidth: number, previewPng?: Uint8Array, stripWidth = 1.5): Promise<{ blob: Uint8Array; files: string[] }> {
   const f = meta.folder;
   const zip = new JSZip();
   const root = zip.folder(f)!;
@@ -240,6 +241,7 @@ export async function buildTrackZip(build: TrackBuild, meta: TrackMeta, roadWidt
   root.file("map.png", map.png);
   root.folder("data")!.file("map.ini", map.ini);
   root.folder("data")!.file("surfaces.ini", SURFACES_INI);
+  root.folder("ai")!.file("fast_lane.ai", buildAiLine(build, { roadWidth, stripWidth }).bytes);
   const uiDir = root.folder("ui")!;
   uiDir.file("ui_track.json", JSON.stringify(uiJson(build, meta, roadWidth), null, 2));
   const outline = makeOutline(build);
@@ -252,13 +254,14 @@ export interface LayoutEntry {
   build: TrackBuild;
   meta: TrackMeta; // meta.folder = id de la variante
   roadWidth: number;
+  stripWidth?: number;
 }
 
 /** Varias variantes (layouts) en una sola pista: cada una con su kn5, datos, mapa e imágenes. */
 export async function buildMultiLayoutZip(folder: string, layouts: LayoutEntry[]): Promise<{ blob: Uint8Array; files: string[] }> {
   const zip = new JSZip();
   const root = zip.folder(folder)!;
-  for (const { build, meta, roadWidth } of layouts) {
+  for (const { build, meta, roadWidth, stripWidth } of layouts) {
     const id = meta.folder;
     root.file(`${id}.kn5`, buildKn5(build));
     root.file(`models_${id}.ini`, `[MODEL_0]\nFILE=${id}.kn5\nPOSITION=0,0,0\nROTATION=0,0,0\n`);
@@ -267,6 +270,7 @@ export async function buildMultiLayoutZip(folder: string, layouts: LayoutEntry[]
     lay.file("map.png", map.png);
     lay.folder("data")!.file("map.ini", map.ini);
     lay.folder("data")!.file("surfaces.ini", SURFACES_INI);
+    lay.folder("ai")!.file("fast_lane.ai", buildAiLine(build, { roadWidth, stripWidth: stripWidth ?? 1.5 }).bytes);
     const ui = root.folder("ui")!.folder(id)!;
     ui.file("ui_track.json", JSON.stringify(uiJson(build, meta, roadWidth), null, 2));
     ui.file("outline.png", makeOutline(build));

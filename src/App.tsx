@@ -634,7 +634,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
         let id = slugify(pr.name ?? `variante_${k + 1}`);
         while (used.has(id)) id += "_b";
         used.add(id);
-        layouts.push({ build: b, roadWidth: prm.roadWidth, meta: { name: `${variantName} - ${pr.name}`, folder: id, author: pr.author ?? author, city: pr.city ?? "", country: pr.country ?? country, description: `Variante "${pr.name}". ${(b.stats.length / 1000).toFixed(2)} km.` } });
+        layouts.push({ build: b, roadWidth: prm.roadWidth, stripWidth: prm.stripWidth, meta: { name: `${variantName} - ${pr.name}`, folder: id, author: pr.author ?? author, city: pr.city ?? "", country: pr.country ?? country, description: `Variante "${pr.name}". ${(b.stats.length / 1000).toFixed(2)} km.` } });
         await new Promise((r) => setTimeout(r, 30));
       }
       setStatus("Armando ZIP…");
@@ -696,7 +696,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
       const shot = await preview.current?.screenshot();
       if (!was3D) setShow3D(false);
       const folder = slugify(name);
-      const { blob } = await buildTrackZip(build, { name, folder, author, city, country, description: `Generado con AC Track Generator. ${(build.stats.length / 1000).toFixed(2)} km.` }, params.roadWidth, shot);
+      const { blob } = await buildTrackZip(build, { name, folder, author, city, country, description: `Generado con AC Track Generator. ${(build.stats.length / 1000).toFixed(2)} km.` }, params.roadWidth, shot, params.stripWidth);
       const url = URL.createObjectURL(new Blob([blob as BlobPart], { type: "application/zip" }));
       const a = document.createElement("a");
       a.href = url;
