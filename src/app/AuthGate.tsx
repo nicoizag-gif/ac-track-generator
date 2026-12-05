@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import App from "../App";
 import acLogo from "../assets/ac-track-generator.webp";
 import rusrLogo from "../assets/rio-uruguay-sim-racing.webp";
-import { getClient, traducir } from "./cloud";
+import { getClient, myAccess, traducir, type AccessInfo } from "./cloud";
+import KeyScreen from "./KeyScreen";
 
 type Mode = "in" | "up" | "forgot" | "recovery";
 
@@ -20,6 +21,8 @@ export default function AuthGate() {
   const [password2, setPassword2] = useState("");
   const [msg, setMsg] = useState<{ text: string; ok?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [access, setAccess] = useState<AccessInfo | null>(null);
+  const [accessErr, setAccessErr] = useState("");
 
   useEffect(() => {
     if (!sb) {
@@ -43,8 +46,23 @@ export default function AuthGate() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
-  if (!ready) return <div className="gate"><div className="gatecard"><p className="hint">Cargando…</p></div></div>;
-  if (user && mode !== "recovery") return <App key={user.id} userId={user.id} />;
+  // Acceso (llave) de la cuenta que entró
+  useEffect(() => {
+    setAccess(null);
+    setAccessErr("");
+    if (!user || !sb) return;
+    myAccess().then(setAccess).catch((e) => setAccessErr((e as Error).message));
+  }, [user?.id]);
+
+  const loading = <div className="gate"><div className="gatecard"><p className="hint center">Cargando…</p></div></div>;
+  if (!ready) return loading;
+  if (user && mode !== "recovery") {
+    if (accessErr)
+      return <div className="gate"><div className="gatecard"><p className="gateerr">No se pudo verificar tu acceso: {accessErr}</p><button className="primary" onClick={() => location.reload()}>Reintentar</button></div></div>;
+    if (!access) return loading;
+    if (!access.access) return <KeyScreen email={user.email} expiredAt={access.expires_at} onGranted={() => myAccess().then(setAccess)} />;
+    return <App key={user.id} userId={user.id} isAdmin={access.admin} accessUntil={access.expires_at} />;
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();

@@ -78,3 +78,48 @@ export function traducir(msg: string): string {
   if (m.includes("relation") && m.includes("does not exist")) return "Falta crear la tabla en Supabase (el script schema.sql).";
   return msg;
 }
+
+// ---------------- Llaves de acceso ----------------
+export interface AccessInfo {
+  access: boolean;
+  admin: boolean;
+  expires_at: string | null;
+}
+export interface AppSettings {
+  price_text: string;
+  instagram: string;
+  whatsapp: string;
+  message: string;
+}
+export interface KeyRow {
+  id: string;
+  code: string;
+  note: string;
+  valid_days: number | null;
+  created_at: string;
+  revoked: boolean;
+  redeemed_at: string | null;
+  redeemed_email: string | null;
+  expires_at: string | null;
+}
+
+async function rpc<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
+  const { data, error } = await getClient()!.rpc(fn, args);
+  if (error) throw new Error(traducir(error.message));
+  return data as T;
+}
+
+export const myAccess = () => rpc<AccessInfo>("my_access");
+export const redeemKey = (code: string) => rpc<{ ok: boolean; error?: string; expires_at?: string | null }>("redeem_key", { p_code: code });
+export const adminListKeys = () => rpc<KeyRow[]>("admin_list_keys");
+export const adminCreateKeys = (count: number, note: string, validDays: number | null) =>
+  rpc<KeyRow[]>("admin_create_keys", { p_count: count, p_note: note, p_valid_days: validDays });
+export const adminRevokeKey = (id: string, revoked: boolean) => rpc<void>("admin_revoke_key", { p_id: id, p_revoked: revoked });
+export const adminUpdateSettings = (s: AppSettings) =>
+  rpc<void>("admin_update_settings", { p_price: s.price_text, p_instagram: s.instagram, p_whatsapp: s.whatsapp, p_message: s.message });
+
+export async function getSettings(): Promise<AppSettings> {
+  const { data, error } = await getClient()!.from("app_settings").select("price_text,instagram,whatsapp,message").eq("id", 1).single();
+  if (error) throw new Error(traducir(error.message));
+  return data as AppSettings;
+}

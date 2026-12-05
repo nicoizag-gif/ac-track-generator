@@ -1,0 +1,10 @@
+-- Llaves de acceso (aplicado en Supabase el 2026-12-05 vía migraciones "access_keys",
+-- "redeem_key_returns_errors" y "revoke_anon_access_helpers").
+-- Resumen:
+--   admins(user_id)                 → quién administra (Nico)
+--   app_settings(id=1)              → precio, Instagram, WhatsApp y mensaje de la pantalla de llave
+--   access_keys                     → llaves RUSR-XXXX-XXXX-XXXX (un solo uso, opcionalmente con días de validez)
+--   user_access                     → acceso vigente de cada cuenta (vencimiento / anulado)
+--   key_attempts                    → anti fuerza bruta: 10 intentos por hora
+--   RPC: my_access, redeem_key, admin_create_keys, admin_list_keys, admin_revoke_key, admin_update_settings
+--   track_projects: crear/editar requiere has_access()

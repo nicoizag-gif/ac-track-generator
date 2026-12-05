@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import acLogo from "./assets/ac-track-generator.webp";
 import rusrLogo from "./assets/rio-uruguay-sim-racing.webp";
+import AdminPanel from "./app/AdminPanel";
 import { MapEditor, type CtrlPoint, type DecoShape } from "./app/MapEditor";
 import { CATALOG, catalog, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PointItem, type WallItem } from "./core/deco";
 import { Preview3D, type PreviewHandle } from "./app/Preview3D";
@@ -88,7 +89,8 @@ function timeAgo(t: number) {
 
 const segKey = (a: CtrlPoint, b: CtrlPoint) => `${a.lat.toFixed(6)},${a.lng.toFixed(6)}>${b.lat.toFixed(6)},${b.lng.toFixed(6)}`;
 
-export default function App({ userId }: { userId: string }) {
+export default function App({ userId, isAdmin = false, accessUntil = null }: { userId: string; isAdmin?: boolean; accessUntil?: string | null }) {
+  const [showAdmin, setShowAdmin] = useState(false);
   const initialLib = useMemo(() => loadLibrary(userId), [userId]);
   const saved = initialLib.projects[initialLib.current];
   const [projId, setProjId] = useState(initialLib.current);
@@ -894,6 +896,8 @@ export default function App({ userId }: { userId: string }) {
           )}
           {cloudMsg && <p className="hint warnmsg">{cloudMsg}</p>}
         </div>
+        {isAdmin && <button className="adminbtn" onClick={() => setShowAdmin(!showAdmin)}>🔑 Llaves de acceso (admin)</button>}
+        {!isAdmin && accessUntil && <p className="hint">Acceso hasta el {new Date(accessUntil).toLocaleDateString("es-AR")}.</p>}
         <div className="libbar">
           <button onClick={() => setShowLib(!showLib)}>📁 Mis circuitos ({Object.keys(projects).length})</button>
           <button onClick={newProject}>➕ Nuevo</button>
@@ -1030,6 +1034,7 @@ export default function App({ userId }: { userId: string }) {
         </footer>
       </aside>
       <main>
+        {showAdmin && <AdminPanel onClose={() => setShowAdmin(false)} />}
         {status && !(show3D && build) && <div className="mapstatus">{status}</div>}
         <div ref={mapEl} className="map" style={{ visibility: show3D && build ? "hidden" : "visible" }} />
         {show3D && build && <Preview3D build={build} handleRef={preview} />}
