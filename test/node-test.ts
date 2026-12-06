@@ -4,6 +4,14 @@ import { buildTrack, DEFAULT_PARAMS } from "../src/core/build";
 import { FunctionDem } from "../src/core/dem";
 import type { DecoItem } from "../src/core/deco";
 import { buildTrackZip } from "../src/core/export";
+import { encode } from "fast-png";
+// imagen de prueba: franjas de colores, 64×16
+const mkPng = (w: number, h: number) => {
+  const d = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) { const x = i % w; d.set(x < w / 3 ? [220, 30, 30, 255] : x < (2 * w) / 3 ? [250, 250, 250, 255] : [20, 60, 180, 255], i * 4); }
+  return "data:image/png;base64," + Buffer.from(encode({ width: w, height: h, data: d, channels: 4, depth: 8 })).toString("base64");
+};
+const adA = mkPng(64, 19), adB = mkPng(128, 16);
 
 // Circuito de prueba (~3 km) con horquilla, cerca de Buenos Aires
 const c = { lat: -34.69, lng: -58.46 };
@@ -20,7 +28,8 @@ const deco: DecoItem[] = [
   { id: "p2", kind: "point", type: "pitbuilding", ...m(300, 40), yaw: null, seed: 2 },
   { id: "p3", kind: "point", type: "trees", ...m(200, 300), yaw: null, seed: 3 },
   { id: "p4", kind: "point", type: "lighttower", ...m(100, -40), yaw: null, seed: 4 },
-  { id: "p5", kind: "point", type: "billboard", ...m(500, -30), yaw: null, seed: 5 },
+  { id: "p5", kind: "point", type: "billboard", ...m(500, -30), yaw: null, seed: 5, ad: { mode: "image", img: adA } },
+  { id: "pw", kind: "wall", type: "pitwall", pts: [m(50, -25), m(450, -25)], ad: { mode: "text", img: adB } },
   { id: "p6", kind: "point", type: "tirestack", ...m(820, 120), yaw: null, seed: 6 },
   { id: "p7", kind: "point", type: "tree", ...m(0, 300), yaw: null, seed: 7 },
   { id: "r1", kind: "linear", type: "pitrow", f0: 0.02, f1: 0.06, side: 1, offset: 22 },
@@ -36,7 +45,7 @@ const deco: DecoItem[] = [
   { id: "mr", kind: "linear", type: "motorhomerow", f0: 0.45, f1: 0.5, side: 1, offset: 30 },
   { id: "w1", kind: "wall", type: "farmfence", pts: [m(-300, -200), m(-200, -260), m(-100, -250)] },
   { id: "w2", kind: "wall", type: "tirerow", pts: [m(-300, -150), m(-250, -150)] },
-  { id: "w3", kind: "wall", type: "concrete", pts: [m(-300, -100), m(-240, -60)] },
+  { id: "w3", kind: "wall", type: "concrete", pts: [m(-300, -100), m(-240, -60)], ad: { mode: "image", img: adA } },
   { id: "gr", kind: "path", type: "gravelroad", pts: [m(-50, 300), m(50, 380)], width: 5 },
   { id: "z1", kind: "zone", type: "gravel", poly: [m(790, 100), m(860, 140), m(850, 220), m(780, 200)] },
   { id: "z2", kind: "zone", type: "dirt", poly: [m(100, 250), m(250, 250), m(250, 400), m(100, 400)] },

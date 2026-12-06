@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import acLogo from "./assets/ac-track-generator.webp";
 import rusrLogo from "./assets/rio-uruguay-sim-racing.webp";
 import AdminPanel from "./app/AdminPanel";
+import { AdEditor } from "./app/AdEditor";
 import { MapEditor, type CtrlPoint, type DecoShape } from "./app/MapEditor";
-import { CATALOG, catalog, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PointItem, type WallItem } from "./core/deco";
+import { AD_WALLS, CATALOG, catalog, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PointItem, type WallItem } from "./core/deco";
 import { Preview3D, type PreviewHandle } from "./app/Preview3D";
 import { chainWays, fetchRaceways, geocode, routeBetween, simplify, type OsmWay } from "./app/services";
 import { buildTrack, DEFAULT_PARAMS, type BuildParams, type TrackBuild } from "./core/build";
@@ -120,6 +121,12 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
   const [pending, setPending] = useState<{ f: number; lat: number; ll: LatLng } | null>(null);
   const [zoneDraft, setZoneDraft] = useState<LatLng[]>([]);
   const [selDeco, setSelDeco] = useState<string | null>(null);
+  // al elegir/poner un objeto, mostrar su panel de edición (queda abajo de la lista)
+  useEffect(() => {
+    if (!selDeco) return;
+    const t = setTimeout(() => document.querySelector(".selbox")?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 50);
+    return () => clearTimeout(t);
+  }, [selDeco]);
   const mapEl = useRef<HTMLDivElement>(null);
   const editor = useRef<MapEditor | null>(null);
   const preview = useRef<PreviewHandle | null>(null);
@@ -812,6 +819,12 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
             )}
             {sd.kind === "wall" && ["mhrow", "busrow", "truckrow"].includes(sd.type) && (
               <button onClick={() => updDeco(sd.id, { flip: !sd.flip })}>⇄ Dar vuelta los vehículos</button>
+            )}
+            {sd.kind === "point" && sd.type === "billboard" && (
+              <AdEditor key={sd.id} kind="billboard" spec={sd.ad} onChange={(ad) => updDeco(sd.id, { ad })} />
+            )}
+            {sd.kind === "wall" && AD_WALLS.includes(sd.type) && (
+              <AdEditor key={sd.id} kind="wall" spec={sd.ad} onChange={(ad) => updDeco(sd.id, { ad })} />
             )}
             {sd.kind === "zone" && sd.type === "forest" && (
               <label className="row">

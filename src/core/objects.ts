@@ -1,5 +1,7 @@
 // Modelos 3D procedurales para la decoración (formas simples: cajas, prismas, conos).
-import type { DecoItem, LinearItem, PointItem, WallItem } from "./deco";
+import type { AdSpec, DecoItem, LinearItem, PointItem, WallItem } from "./deco";
+import { adMaterialName, decodeAd } from "./ads";
+import type { Rgba } from "./textures";
 import type { LocalProjection } from "./geo";
 import type { Kn5MeshData } from "./kn5";
 import { MeshBuilder } from "./mesh";
@@ -29,6 +31,16 @@ function rng(seed: number) {
 class Bins {
   private map = new Map<string, MeshBuilder>();
   collision = new MeshBuilder();
+  textures = new Map<string, Rgba>();
+  /** Material para una publicidad propia; null si no hay imagen válida. */
+  ad(spec?: AdSpec): { mat: string; aspect: number } | null {
+    if (!spec?.img) return null;
+    const img = decodeAd(spec.img);
+    if (!img) return null;
+    const mat = adMaterialName(spec.img);
+    this.textures.set(mat, img);
+    return { mat, aspect: img.width / img.height };
+  }
   get(mat: string) {
     let mb = this.map.get(mat);
     if (!mb) this.map.set(mat, (mb = new MeshBuilder()));
@@ -170,6 +182,33 @@ function solidStrip(mb: MeshBuilder, P: V3[], width: number, height: number, uvm
   }
 }
 
+/**
+ * Publicidad pintada sobre las dos caras de un muro (apenas separada para que no parpadee).
+ * La imagen se repite a lo largo; del otro lado se recorre al revés para que se lea bien.
+ */
+function adStrip(mb: MeshBuilder, P: V3[], width: number, y0: number, y1: number, panelLen: number) {
+  const n = P.length;
+  const perp: V2[] = P.map((_, i) => {
+    const a = P[Math.max(0, i - 1)], b = P[Math.min(n - 1, i + 1)];
+    const dx = b[0] - a[0], dz = b[2] - a[2], l = Math.hypot(dx, dz) || 1;
+    return [-dz / l, dx / l];
+  });
+  const off = width / 2 + 0.012;
+  const L = (i: number, s: number, y: number): V3 => [P[i][0] + perp[i][0] * s * off, P[i][1] + y, P[i][2] + perp[i][1] * s * off];
+  const cum = [0];
+  for (let i = 0; i < n - 1; i++) cum.push(cum[i] + Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][2] - P[i][2]));
+  const total = cum[n - 1];
+  // que entren paneles enteros
+  const reps = Math.max(1, Math.round(total / panelLen));
+  const k = reps / total;
+  for (let i = 0; i < n - 1; i++) {
+    const nn: V3 = [perp[i][0], 0, perp[i][1]];
+    // mirando desde el lado +perp, A→B va hacia la derecha del que mira → u crece; del otro lado, al revés
+    quad(mb, L(i, 1, y1), L(i + 1, 1, y1), L(i, 1, y0), L(i + 1, 1, y0), nn, [cum[i] * k, 0, cum[i + 1] * k, 1]);
+    quad(mb, L(i + 1, -1, y1), L(i, -1, y1), L(i + 1, -1, y0), L(i, -1, y0), [-nn[0], 0, -nn[2]], [(total - cum[i + 1]) * k, 0, (total - cum[i]) * k, 1]);
+  }
+}
+
 function linearPolyline(ctx: DecoContext, it: LinearItem): V3[] {
   const n = ctx.pts.length;
   const off = offsetClosed(ctx.pts, ctx.tans, it.side * Math.max(ctx.edge + 0.5, it.offset));
@@ -205,7 +244,7 @@ function wallPolyline(ctx: DecoContext, it: WallItem): V3[] {
   return out;
 }
 
-function buildAlong(b: Bins, ctx: DecoContext, type: string, P: V3[], flip = false) {
+function buildAlong(b: Bins, ctx: DecoContext, type: string, P: V3[], flip = false, adSpec?: AdSpec) {
   if (P.length < 2) return;
   const decorative = ["pitrow", "standrow", "tentrow", "bleacherrow", "motorhomerow", "mhrow", "busrow", "truckrow", "nokerb", "addkerb"].includes(type);
   if (type === "nokerb" || type === "addkerb") return;
@@ -218,7 +257,7 @@ function buildAlong(b: Bins, ctx: DecoContext, type: string, P: V3[], flip = fal
     const u0 = cum, u1 = cum + seg;
     cum += seg;
     if (decorative) continue; // decorativos: sin colisión
-    const top = type === "fence" ? 3.2 : type === "guardrail" ? 1.2 : type === "tirerow" ? 0.9 : 1.3;
+    const top = type === "fence" ? 3.2 : type === "pitwall" ? 4.1 : type === "guardrail" ? 1.2 : type === "tirerow" ? 0.9 : 1.3;
     collisionStrip(col, A, B, A[1] - 0.6, A[1] + top, B[1] - 0.6, B[1] + top);
     if (type === "guardrail") {
       wall2(b.get("metal"), A, B, A[1] + 0.45, A[1] + 0.8, B[1] + 0.45, B[1] + 0.8, [u0 / 4, 0, u1 / 4, 1]);
@@ -226,6 +265,9 @@ function buildAlong(b: Bins, ctx: DecoContext, type: string, P: V3[], flip = fal
     } else if (type === "fence") {
       wall2(b.get("fence"), A, B, A[1], A[1] + 3, B[1], B[1] + 3, [u0 / 1.5, 0, u1 / 1.5, 2]);
       if (i % 3 === 0) box(b.get("metal"), new Frame(A, [B[0] - A[0], B[2] - A[2]]), -0.05, -0.4, -0.05, 0.05, 3.1, 0.05);
+    } else if (type === "pitwall") {
+      wall2(b.get("fence"), A, B, A[1] + 1.2, A[1] + 4, B[1] + 1.2, B[1] + 4, [u0 / 1.5, 0, u1 / 1.5, 2 * 2.8 / 3]);
+      if (i % 3 === 0) box(b.get("metal"), new Frame([A[0], A[1] + 1.2, A[2]], [B[0] - A[0], B[2] - A[2]]), -0.05, 0, -0.05, 0.05, 2.9, 0.05);
     } else if (type === "farmfence") {
       for (const y of [0.35, 0.72, 1.08]) wall2(b.get("wood"), A, B, A[1] + y - 0.06, A[1] + y + 0.06, B[1] + y - 0.06, B[1] + y + 0.06, [u0 / 2, 0, u1 / 2, 0.1]);
     }
@@ -242,7 +284,17 @@ function buildAlong(b: Bins, ctx: DecoContext, type: string, P: V3[], flip = fal
     }
   }
   if (type === "concrete") solidStrip(b.get("concrete"), P, 0.6, 1.0, 2);
+  if (type === "pitwall") {
+    solidStrip(b.get("concrete"), P, 0.5, 1.2, 2);
+    // caño arriba del muro
+    for (let i = 0; i < P.length - 1; i++) wall2(b.get("metal"), P[i], P[i + 1], P[i][1] + 3.95, P[i][1] + 4.05, P[i + 1][1] + 3.95, P[i + 1][1] + 4.05, [0, 0, 1, 0.1]);
+  }
   if (type === "tirewall") solidStrip(b.get("tires"), P, 1.1, 0.9, 1.2);
+  const ad = (type === "concrete" || type === "pitwall" || type === "tirewall") ? b.ad(adSpec) : null;
+  if (ad) {
+    const [w, y0, y1] = type === "concrete" ? [0.6, 0.1, 0.92] : type === "pitwall" ? [0.5, 0.12, 1.12] : [1.1, 0.12, 0.84];
+    adStrip(b.get(ad.mat), P, w, y0, y1, (y1 - y0) * ad.aspect);
+  }
   if (type === "mhrow") parkedRow(ctx, P, 3.6, flip, (fr) => motorhome(b, fr));
   if (type === "busrow") parkedRow(ctx, P, 3.8, flip, (fr, k) => bus(b, fr, k));
   if (type === "truckrow") parkedRow(ctx, P, 4.0, flip, (fr, k) => truck(b, fr, k));
@@ -535,7 +587,8 @@ function buildPoint(b: Bins, ctx: DecoContext, it: PointItem) {
     case "billboard": {
       for (const px of [-3.5, 3.5]) box(b.get("metal"), fr, px - 0.08, -0.5, -0.08, px + 0.08, 2, 0.08);
       box(b.get("white"), fr, -4, 2, -0.15, 4, 4.5, 0.14, 8);
-      quad(b.get("billboard"), fr.p(-3.9, 4.4, 0.16), fr.p(3.9, 4.4, 0.16), fr.p(-3.9, 2.1, 0.16), fr.p(3.9, 2.1, 0.16), fr.d(0, 0, 1));
+      const ad = b.ad(it.ad);
+      quad(b.get(ad ? ad.mat : "billboard"), fr.p(-3.9, 4.4, 0.16), fr.p(3.9, 4.4, 0.16), fr.p(-3.9, 2.1, 0.16), fr.p(3.9, 2.1, 0.16), fr.d(0, 0, 1));
       break;
     }
     case "tirestack": {
@@ -546,16 +599,16 @@ function buildPoint(b: Bins, ctx: DecoContext, it: PointItem) {
   }
 }
 
-export function buildDecoration(ctx: DecoContext, items: DecoItem[]): Kn5MeshData[] {
+export function buildDecoration(ctx: DecoContext, items: DecoItem[]): { meshes: Kn5MeshData[]; textures: Map<string, Rgba> } {
   const b = new Bins();
   for (const it of items) {
     if (it.kind === "linear") buildLinear(b, ctx, it);
-    else if (it.kind === "wall") buildAlong(b, ctx, it.type, wallPolyline(ctx, it), !!it.flip);
+    else if (it.kind === "wall") buildAlong(b, ctx, it.type, wallPolyline(ctx, it), !!it.flip, it.ad);
     else if (it.kind === "zone" && it.type === "forest" && it.poly.length >= 3)
       forest(b, ctx, it.poly.map((q) => ctx.proj.toXZ(q)), it.spacing ?? 8, it.id.split("").reduce((a, c) => a * 31 + c.charCodeAt(0), 7) >>> 0);
     else if (it.kind === "point") buildPoint(b, ctx, it);
   }
-  return b.meshes();
+  return { meshes: b.meshes(), textures: b.textures };
 }
 
 export { leftOf };

@@ -21,6 +21,7 @@ import { pointInPolygon, SegmentIndex } from "./spatial";
 import { MeshBuilder } from "./mesh";
 import { PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type ZoneType } from "./deco";
 import { buildDecoration } from "./objects";
+import type { Rgba } from "./textures";
 
 export interface BuildParams {
   roadWidth: number; // m
@@ -56,6 +57,8 @@ export interface TrackBuild {
   projection: LocalProjection;
   centerline: { x: number; y: number; z: number }[];
   meshes: Kn5MeshData[];
+  /** texturas de publicidades propias (material → imagen) */
+  customTex: Record<string, Rgba>;
   dummies: Kn5Dummy[];
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   stats: {
@@ -472,9 +475,9 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   meshes.push(walls.toMesh("1WALL_SUB0", "grass", { renderable: false, castShadows: false }));
 
   // 6b) Decoración (objetos con y sin colisión)
+  const customTex: Record<string, Rgba> = {};
   if (deco.length) {
-    meshes.push(
-      ...buildDecoration(
+    const dres = buildDecoration(
         {
           pts,
           tans,
@@ -491,8 +494,9 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
           },
         },
         deco
-      )
-    );
+      );
+    meshes.push(...dres.meshes);
+    for (const [k, v] of dres.textures) customTex[k] = v;
   }
 
   // 7) Línea de largada y objetos lógicos
@@ -562,6 +566,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     projection: proj,
     centerline: pts.map((q, i) => ({ x: q[0], y: hs[i], z: q[1] })),
     meshes,
+    customTex,
     dummies,
     bounds: { minX, maxX, minZ, maxZ },
     stats: {

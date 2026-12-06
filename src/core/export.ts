@@ -164,6 +164,12 @@ export function buildKn5(build: TrackBuild): Uint8Array {
   const defs = MATERIALS.filter((m) => used.has(m.name));
   const textures: Kn5Texture[] = defs.map((m) => ({ name: `${m.name}.png`, data: toPng(m.tex()) }));
   const materials = defs.map((m) => material(m.name, `${m.name}.png`, m.specular, m.alpha, m.emissive));
+  // publicidades propias
+  for (const [name, img] of Object.entries(build.customTex ?? {})) {
+    if (!used.has(name)) continue;
+    textures.push({ name: `${name}.png`, data: toPng(img) });
+    materials.push(material(name, `${name}.png`, 0.1));
+  }
   return writeKn5(textures, materials, [...build.meshes, ...build.dummies]);
 }
 

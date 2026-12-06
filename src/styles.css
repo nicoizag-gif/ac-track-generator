@@ -109,3 +109,11 @@ table.keys tr.dim td { opacity: .5; }
 table.keys .acts { white-space: nowrap; text-align: right; }
 .st { font-size: 12px; padding: 2px 8px; border-radius: 10px; }
 .st.new { background: #1f4166; } .st.on { background: #1b5e20; } .st.off { background: #5d1f1f; }
+
+/* Editor de publicidad */
+.adeditor { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; padding: 8px; border: 1px solid rgba(100, 160, 255, 0.35); border-radius: 8px; background: rgba(30, 80, 160, 0.12); }
+.adeditor input[type="text"] { width: 100%; box-sizing: border-box; }
+.adeditor .color { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.adeditor input[type="color"] { width: 34px; height: 24px; padding: 0; border: none; background: none; cursor: pointer; }
+.adeditor .adthumb { width: 100%; max-height: 80px; object-fit: contain; background: #0b1a33; border-radius: 4px; image-rendering: auto; }
+.adeditor .err { color: #ff8a80; }

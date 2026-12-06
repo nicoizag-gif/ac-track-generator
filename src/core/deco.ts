@@ -24,6 +24,16 @@ export interface PointItem {
   lng: number;
   yaw: number | null; // grados; null = mirando a la pista
   seed: number;
+  ad?: AdSpec; // carteles: imagen o texto propio
+}
+
+/** Publicidad: imagen propia o texto. `img` es el PNG ya armado (data URL) que usa el generador. */
+export interface AdSpec {
+  mode: "image" | "text";
+  img?: string;
+  text?: string;
+  fg?: string;
+  bg?: string;
 }
 
 export interface ZoneItem {
@@ -35,14 +45,18 @@ export interface ZoneItem {
 }
 
 /** Pared / barrera dibujada a mano: tramos rectos entre los puntos del usuario. */
-export type WallType = "guardrail" | "tirewall" | "concrete" | "fence" | "tirerow" | "farmfence" | "mhrow" | "busrow" | "truckrow";
+export type WallType = "guardrail" | "tirewall" | "concrete" | "pitwall" | "fence" | "tirerow" | "farmfence" | "mhrow" | "busrow" | "truckrow";
 export interface WallItem {
   id: string;
   kind: "wall";
   type: WallType;
   pts: LatLng[];
   flip?: boolean; // filas de vehículos: hacia qué lado miran
+  ad?: AdSpec; // paredones: publicidad / texto pintado
 }
+
+/** Paredes que aceptan publicidad o texto pintado. */
+export const AD_WALLS = ["concrete", "pitwall", "tirewall"];
 
 /** Calle libre: recorrido abierto con ancho, por donde el usuario quiera. */
 export interface PathItem {
@@ -71,7 +85,8 @@ export interface CatalogEntry {
 export const CATALOG: CatalogEntry[] = [
   { type: "guardrail", kind: "wall", section: "esencial", label: "Guardarraíl", icon: "〰", color: "#cfd8dc", help: "Clics por donde va (cada clic es una esquina). Terminá con ✅ Terminar. " },
   { type: "tirewall", kind: "wall", section: "esencial", label: "Muro de cubiertas", icon: "⚫", color: "#212121", help: "Clics por donde va (cada clic es una esquina). Terminá con ✅ Terminar. " },
-  { type: "concrete", kind: "wall", section: "esencial", label: "Muro de hormigón", icon: "▬", color: "#9e9e9e", help: "Clics por donde va (cada clic es una esquina). Terminá con ✅ Terminar. " },
+  { type: "concrete", kind: "wall", section: "esencial", label: "Muro de hormigón", icon: "▬", color: "#9e9e9e", help: "Clics por donde va (cada clic es una esquina). Terminá con ✅ Terminar. Después le podés poner publicidad o un texto." },
+  { type: "pitwall", kind: "wall", section: "esencial", label: "Paredón con alambrado (boxes)", icon: "🧱", color: "#b0bec5", help: "Clics por donde va (cada clic es una esquina). Terminá con ✅ Terminar. Muro de 1,2 m con alambrado arriba hasta 4 m, como el de la recta de boxes. Después le podés poner publicidad o un texto." },
   { type: "fence", kind: "wall", section: "esencial", label: "Alambrado", icon: "#", color: "#80cbc4", help: "Clics por donde va (cada clic es una esquina). Terminá con ✅ Terminar. 3 m de alto." },
   { type: "tirerow", kind: "wall", section: "esencial", label: "Fila de gomas", icon: "⭕", color: "#424242", help: "Clics por donde va (cada clic es una esquina). Terminá con ✅ Terminar. Cubiertas apiladas de a dos." },
   { type: "farmfence", kind: "wall", section: "esencial", label: "Tranquera de campo", icon: "🚧", color: "#a1887f", help: "Clics por donde va (cada clic es una esquina). Terminá con ✅ Terminar. Postes y 3 travesaños de madera, 1,2 m." },
@@ -100,7 +115,7 @@ export const CATALOG: CatalogEntry[] = [
   { type: "tree", kind: "point", section: "decorativo", label: "Árbol", icon: "🌳", color: "#2e7d32", help: "Clic para plantar uno." },
   { type: "trees", kind: "point", section: "decorativo", label: "Grupo de árboles", icon: "🌲", color: "#1b5e20", help: "Clic: planta 8 árboles alrededor." },
   { type: "lighttower", kind: "point", section: "decorativo", label: "Torre de iluminación", icon: "💡", color: "#ffeb3b", help: "Clic donde la querés." },
-  { type: "billboard", kind: "point", section: "decorativo", label: "Cartel", icon: "🪧", color: "#e53935", help: "Clic donde lo querés. Mira solo hacia la pista." },
+  { type: "billboard", kind: "point", section: "decorativo", label: "Cartel publicitario", icon: "🪧", color: "#e53935", help: "Clic donde lo querés. Después, a la izquierda, le subís tu imagen o le escribís un texto." },
   { type: "pitlane", kind: "linear", section: "superficie", label: "Calle de boxes (asfalto)", icon: "🅿", color: "#b0bec5", help: "Clic donde empieza (entrada) y clic donde termina (salida), del lado de la recta donde la querés. Sale y vuelve sola a la pista." },
   { type: "road", kind: "path", section: "superficie", label: "Calle libre (asfalto)", icon: "🛣", color: "#78909c", help: "Clics por donde querés que pase la calle. Terminá con el botón. Se maneja como asfalto pero cuenta como fuera de pista." },
   { type: "gravelroad", kind: "path", section: "superficie", label: "Calle libre de grava", icon: "🛤", color: "#bcaaa4", help: "Clics por donde querés que pase el camino. Terminá con el botón. Piso de grava: frena y patina." },

@@ -15,21 +15,20 @@ export interface PreviewHandle {
 }
 
 let texCache: Record<string, THREE.Texture> | null = null;
+function mk(img: Rgba) {
+  const t = new THREE.DataTexture(img.data, img.width, img.height, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 8;
+  t.flipY = false;
+  t.needsUpdate = true;
+  return t;
+}
 function textures() {
-  if (texCache) return texCache;
-  const mk = (img: Rgba) => {
-    const t = new THREE.DataTexture(img.data, img.width, img.height, THREE.RGBAFormat);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.magFilter = THREE.LinearFilter;
-    t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.generateMipmaps = true;
-    t.anisotropy = 8;
-    t.flipY = false;
-    t.needsUpdate = true;
-    return t;
-  };
-  texCache = Object.fromEntries(MATERIALS.map((m) => [m.name, mk(m.tex())]));
+  if (!texCache) texCache = Object.fromEntries(MATERIALS.map((m) => [m.name, mk(m.tex())]));
   return texCache;
 }
 const ALPHA = new Set(MATERIALS.filter((m) => m.alpha).map((m) => m.name));
@@ -54,7 +53,8 @@ export function Preview3D({ build, handleRef }: { build: TrackBuild; handleRef: 
     sun.position.set(300, 500, 200);
     scene.add(sun);
 
-    const tex = textures();
+    const tex: Record<string, THREE.Texture> = { ...textures() };
+    const own = Object.entries(build.customTex ?? {}).map(([k, img]) => (tex[k] = mk(img)));
     for (const m of build.meshes) {
       if (m.renderable === false) continue;
       const g = new THREE.BufferGeometry();
@@ -140,6 +140,7 @@ export function Preview3D({ build, handleRef }: { build: TrackBuild; handleRef: 
         }
       });
       renderer.dispose();
+      own.forEach((t) => t.dispose());
       host.removeChild(renderer.domElement);
       handleRef.current = null;
     };
