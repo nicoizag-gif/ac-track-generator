@@ -29,6 +29,7 @@ const deco: DecoItem[] = [
   { id: "p3", kind: "point", type: "trees", ...m(200, 300), yaw: null, seed: 3 },
   { id: "p4", kind: "point", type: "lighttower", ...m(100, -40), yaw: null, seed: 4 },
   { id: "p5", kind: "point", type: "billboard", ...m(500, -30), yaw: null, seed: 5, ad: { mode: "image", img: adA } },
+  { id: "pr", kind: "path", type: "pitroad", pts: [m(20, -14), m(120, -30), m(380, -30), m(480, -14)], width: 12, lim0: 0.15, lim1: 0.85 },
   { id: "pw", kind: "wall", type: "pitwall", pts: [m(50, -25), m(450, -25)], ad: { mode: "text", img: adB } },
   { id: "p6", kind: "point", type: "tirestack", ...m(820, 120), yaw: null, seed: 6 },
   { id: "p7", kind: "point", type: "tree", ...m(0, 300), yaw: null, seed: 7 },

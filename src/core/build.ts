@@ -19,9 +19,10 @@ import {
 } from "./path";
 import { pointInPolygon, SegmentIndex } from "./spatial";
 import { MeshBuilder } from "./mesh";
-import { PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type ZoneType } from "./deco";
+import { PIT_LIMIT_DEFAULT, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type ZoneType } from "./deco";
 import { buildDecoration } from "./objects";
 import { KERB_DEFAULT, TIRE_DEFAULT, kerbTexture, tiresTexture, type Rgba } from "./textures";
+type V3 = [number, number, number];
 
 export interface BuildParams {
   roadWidth: number; // m
@@ -38,6 +39,7 @@ export interface BuildParams {
   startNear: LatLng | null; // null = automático (mejor recta)
   kerbColors?: [string, string]; // colores del piano (#rrggbb)
   tireColors?: [string, string]; // colores de las cubiertas pintadas
+  gridBoxes?: boolean; // pintar los cajones de largada (por defecto sí)
 }
 
 export const DEFAULT_PARAMS: BuildParams = {
@@ -256,8 +258,9 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   const pitAt = (x: number, z: number) => pits.findIndex((pp) => pointInPolygon(x, z, pp.poly));
 
   // Calles libres (se completan más abajo, después de definir terrainH)
-  type Path = { poly: V2[]; surf: "apron" | "gravel"; center: { x: number; z: number; h: number }[]; pts: { x: number; z: number; h: number }[] };
+  type Path = { poly: V2[]; surf: "apron" | "gravel" | "pitlane"; center: { x: number; z: number; h: number; t: V2 }[]; pts: { x: number; z: number; h: number }[] };
   const paths: Path[] = [];
+  const pitLines: { c: Path["center"][number]; half: number }[] = [];
   const pathH = (x: number, z: number): number | null => {
     for (const pa of paths) {
       if (!pointInPolygon(x, z, pa.poly)) continue;
@@ -341,19 +344,46 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     });
     const half2 = Math.max(1.5, it.width / 2);
     const left: V2[] = [], right: V2[] = [];
-    const pa: Path = { poly: [], surf: it.type === "gravelroad" ? "gravel" : "apron", center: [], pts: [] };
+    const center: Path["center"] = [], bpts: Path["pts"] = [];
     R.forEach((q, i) => {
       const a = R[Math.max(0, i - 1)], b = R[Math.min(R.length - 1, i + 1)];
       const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
       const lx = (b[1] - a[1]) / l, lz = -(b[0] - a[0]) / l;
       const h = sm[i];
-      pa.center.push({ x: q[0], z: q[1], h });
-      for (const f of [-1, -0.5, 0, 0.5, 1]) pa.pts.push({ x: q[0] + lx * half2 * f, z: q[1] + lz * half2 * f, h });
+      center.push({ x: q[0], z: q[1], h, t: [(b[0] - a[0]) / l, (b[1] - a[1]) / l] });
+      for (const f of [-1, -0.5, 0, 0.5, 1]) bpts.push({ x: q[0] + lx * half2 * f, z: q[1] + lz * half2 * f, h });
       left.push([q[0] + lx * half2, q[1] + lz * half2]);
       right.push([q[0] - lx * half2, q[1] - lz * half2]);
     });
-    pa.poly = [...left, ...right.reverse()];
-    paths.push(pa);
+    // tramos: en la calle de boxes, el del medio (con limitador) es superficie PITLANE
+    const cumR = [0];
+    for (let i = 1; i < R.length; i++) cumR.push(cumR[i - 1] + Math.hypot(R[i][0] - R[i - 1][0], R[i][1] - R[i - 1][1]));
+    const totalR = cumR[cumR.length - 1];
+    const idxAt = (f: number) => {
+      const d = Math.max(0, Math.min(1, f)) * totalR;
+      let i = 0;
+      while (i < R.length - 1 && cumR[i] < d) i++;
+      return i;
+    };
+    const ranges: [number, number, Path["surf"]][] = [];
+    if (it.type === "pitroad") {
+      const [l0, l1] = [Math.min(it.lim0 ?? PIT_LIMIT_DEFAULT[0], it.lim1 ?? PIT_LIMIT_DEFAULT[1]), Math.max(it.lim0 ?? PIT_LIMIT_DEFAULT[0], it.lim1 ?? PIT_LIMIT_DEFAULT[1])];
+      const i0 = idxAt(l0), i1 = Math.max(i0 + 1, idxAt(l1));
+      if (i0 > 0) ranges.push([0, i0, "apron"]);
+      ranges.push([i0, Math.min(R.length - 1, i1), "pitlane"]);
+      if (i1 < R.length - 1) ranges.push([i1, R.length - 1, "apron"]);
+      // líneas pintadas de inicio y fin del limitador
+      for (const k of [i0, Math.min(R.length - 1, i1)]) pitLines.push({ c: center[k], half: half2 });
+    } else ranges.push([0, R.length - 1, it.type === "gravelroad" ? "gravel" : "apron"]);
+    ranges.forEach(([a, b, surf], ri) => {
+      const pa: Path = {
+        poly: [...left.slice(a, b + 1), ...right.slice(a, b + 1).reverse()],
+        surf,
+        center: center.slice(a, b + 1),
+        pts: ri === 0 ? bpts : [], // los puntos de borde se cargan una sola vez
+      };
+      paths.push(pa);
+    });
   }
 
   // Anillos paralelos a la pista (transición suave)
@@ -399,6 +429,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     }
   }
   const zoneAt = (x: number, z: number): ZoneType | "grass" | "pitlane" | "apron" => {
+    for (const pa of paths) if (pa.surf === "pitlane" && pointInPolygon(x, z, pa.poly)) return "pitlane";
     if (pits.length && pitAt(x, z) >= 0) return "pitlane";
     for (const pa of paths) if (pointInPolygon(x, z, pa.poly)) return pa.surf;
     for (let i = zones.length - 1; i >= 0; i--) if (pointInPolygon(x, z, zones[i].poly)) return zones[i].type === "asphalt" ? "apron" : zones[i].type;
@@ -548,6 +579,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   meshes.push(startLine.toMesh("START_LINE", "startline", { castShadows: false }));
 
   const dummies: Kn5Dummy[] = [];
+  const paint = new MeshBuilder(); // pintura sobre el asfalto (cajones, limitador)
   const at = (i: number, lateral: number, lift: number): [number, number, number] => {
     const k = ((i % n) + n) % n;
     const l = leftOf(tans[k]);
@@ -559,21 +591,51 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     const lat = (g % 2 === 0 ? 1 : -1) * half * 0.45;
     const k = ((back(dist) % n) + n) % n;
     dummies.push({ kind: "dummy", name: `AC_START_${g}`, matrix: dummyMatrix(at(k, lat, 0.5), tans[k]) });
-  }
-  // Boxes: en la calle de boxes si hay; si no, fila detrás de la grilla
-  if (pits.length) {
-    const pp = pits[0];
-    const ramp = Math.min(90, pp.total / 3);
-    const usable = pp.center.filter((_, k) => k * SPACING > ramp + 10 && k * SPACING < pp.total - ramp - 10);
-    const step = Math.max(1, Math.round(10 / SPACING));
-    let g = 0;
-    for (let k = 0; k < usable.length && g < p.gridSlots; k += step, g++) {
-      const c = usable[k];
-      dummies.push({ kind: "dummy", name: `AC_PIT_${g}`, matrix: dummyMatrix([c.x, c.h + 0.5, c.z], c.t) });
+    if (p.gridBoxes !== false) {
+      // cajón: línea de adelante y dos rayitas hacia atrás (como en los autódromos)
+      const t = tans[k], l = leftOf(t);
+      const P = (fw: number, lt: number): V3 => [pts[k][0] + t[0] * fw + l[0] * (lat + lt), hs[k] + 0.025, pts[k][1] + t[1] * fw + l[1] * (lat + lt)];
+      const rect = (f0: number, f1: number, l0: number, l1: number) => {
+        const ia = paint.v(...P(f1, l1), 0, 0, [0, 1, 0]), ib = paint.v(...P(f1, l0), 1, 0, [0, 1, 0]);
+        const ic = paint.v(...P(f0, l1), 0, 1, [0, 1, 0]), id = paint.v(...P(f0, l0), 1, 1, [0, 1, 0]);
+        paint.quad(ia, ib, ic, id, [0, 1, 0]);
+      };
+      rect(2.45, 2.7, -1.45, 1.45);
+      rect(1.5, 2.45, 1.25, 1.45);
+      rect(1.5, 2.45, -1.45, -1.25);
     }
-    if (g < p.gridSlots) warnings.push(`La calle de boxes es corta: entran ${g} boxes (pediste ${p.gridSlots}). Alargala para tener más.`);
   }
-  for (let g = 0; g < p.gridSlots && !pits.length; g++) {
+  // líneas de inicio y fin del limitador en las calles de boxes
+  for (const { c, half } of pitLines) {
+    const l = leftOf(c.t);
+    const P = (fw: number, lt: number): V3 => [c.x + c.t[0] * fw + l[0] * lt, c.h + 0.03, c.z + c.t[1] * fw + l[1] * lt];
+    const ia = paint.v(...P(0.3, half), 0, 0, [0, 1, 0]), ib = paint.v(...P(0.3, -half), 1, 0, [0, 1, 0]);
+    const ic = paint.v(...P(-0.3, half), 0, 1, [0, 1, 0]), id = paint.v(...P(-0.3, -half), 1, 1, [0, 1, 0]);
+    paint.quad(ia, ib, ic, id, [0, 1, 0]);
+  }
+  if (!paint.empty) meshes.push(paint.toMesh("PAINT_LINES", "white", { castShadows: false }));
+  // Boxes: en las calles de boxes (dibujadas o automáticas); si no hay, fila detrás de la grilla
+  const lanes: { x: number; z: number; h: number; t: V2 }[][] = [];
+  for (const pp of pits) {
+    const ramp = Math.min(90, pp.total / 3);
+    lanes.push(pp.center.filter((_, k) => k * SPACING > ramp + 10 && k * SPACING < pp.total - ramp - 10));
+  }
+  for (const pa of paths) if (pa.surf === "pitlane") lanes.push(pa.center.slice(6, -6)); // ~12 m de margen en cada punta
+  const hasPits = lanes.some((l) => l.length > 0);
+  if (hasPits) {
+    let g = 0;
+    for (const lane of lanes) {
+      let last: V2 | null = null;
+      for (const c of lane) {
+        if (g >= p.gridSlots) break;
+        if (last && Math.hypot(c.x - last[0], c.z - last[1]) < 10) continue;
+        dummies.push({ kind: "dummy", name: `AC_PIT_${g++}`, matrix: dummyMatrix([c.x, c.h + 0.5, c.z], c.t) });
+        last = [c.x, c.z];
+      }
+    }
+    if (g < p.gridSlots) warnings.push(`En la calle de boxes entran ${g} boxes (pediste ${p.gridSlots}). Alargala o corré el limitador para tener más.`);
+  }
+  for (let g = 0; g < p.gridSlots && !hasPits; g++) {
     const dist = 10 + p.gridSlots * 8 + 10 + g * 8;
     const lat = (g % 2 === 0 ? 1 : -1) * half * 0.45;
     const k = ((back(dist) % n) + n) % n;

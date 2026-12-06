@@ -15,6 +15,10 @@ export interface DecoShape {
   selected: boolean;
   /** publicidad de un paredón: tramo que ocupa y centro (arrastrable si `drag`) */
   ad?: { span: LatLng[]; at: LatLng; drag: boolean };
+  /** tramos resaltados encima de la línea (p. ej. el limitador de boxes) */
+  spans?: { line: LatLng[]; color: string; dash?: string }[];
+  /** marcadores arrastrables a lo largo de la línea (sólo con el objeto seleccionado) */
+  marks?: { key: string; at: LatLng; html: string; tip: string; fixed?: boolean }[];
 }
 
 export interface CtrlPoint {
@@ -34,6 +38,7 @@ export interface EditorCallbacks {
   onDecoSelect(id: string | null): void;
   onDecoMove(id: string, p: LatLng): void;
   onAdMove(id: string, p: LatLng): void;
+  onMarkMove(id: string, key: string, p: LatLng): void;
   onDecoDelete(id: string): void;
 }
 
@@ -181,6 +186,16 @@ export class MapEditor {
         pl.bindTooltip(s.label, { sticky: true });
         pl.on("click", sel).on("contextmenu", del);
         pl.addTo(this.decoLayer);
+        for (const sp of s.spans ?? [])
+          if (sp.line.length > 1) L.polyline(sp.line, { color: sp.color, weight: 5, dashArray: sp.dash, opacity: 1, interactive: false }).addTo(this.decoLayer);
+        if (s.selected)
+          for (const mkd of s.marks ?? []) {
+            const icon = L.divIcon({ className: "", html: `<div class="dk sel mk">${mkd.html}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
+            const mk = L.marker([mkd.at.lat, mkd.at.lng], { icon, draggable: this.mode === "deco" && !mkd.fixed, keyboard: false, zIndexOffset: 1000 });
+            mk.bindTooltip(mkd.tip);
+            mk.on("dragend", () => this.cb.onMarkMove(s.id, mkd.key, mk.getLatLng()));
+            mk.addTo(this.decoLayer);
+          }
         if (s.ad && s.ad.span.length > 1) {
           L.polyline(s.ad.span, { color: "#ffffff", weight: 9, opacity: 1, interactive: false }).addTo(this.decoLayer);
           L.polyline(s.ad.span, { color: "#e53935", weight: 9, dashArray: "4 6", opacity: 1, interactive: false }).addTo(this.decoLayer);

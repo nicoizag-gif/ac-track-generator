@@ -14,6 +14,7 @@ const deco: any[] = [
   { id: "a", kind: "point", type: "arch", ...m(80, 0), yaw: null, seed: 2, size: 12, color: "#1e88e5", ad: { mode: "text", ...logo } },
   { id: "t", kind: "linear", type: "tirerow", f0: 0.02, f1: 0.12, side: 1, offset: 10 },
   { id: "w", kind: "wall", type: "tirewall", pts: [m(170, 12), m(260, 12)] },
+  { id: "pr", kind: "path", type: "pitroad", pts: [m(40, -8), m(90, -30), m(220, -30), m(280, -10)], width: 12, lim0: 0.2, lim1: 0.8 },
   { id: "n", kind: "linear", type: "noline", f0: 0.03, f1: 0.08, side: 0, offset: 7 },
 ];
 const params = { ...DEFAULT_PARAMS, kerbRadius: 400, kerbColors: ["#1565c0", "#ffffff"], tireColors: ["#1e4fd8", "#f2f2f2"] } as any;

@@ -69,3 +69,17 @@ export function fractionOnWall(pts: LatLng[], ll: LatLng, proj: LocalProjection)
   }
   return g.total > 0 ? bestD / g.total : 0.5;
 }
+
+/** Tramo de una línea entre dos fracciones del largo (0..1). */
+export function spanOnLine(pts: LatLng[], f0: number, f1: number, proj: LocalProjection): LatLng[] {
+  const g = geom(pts, proj);
+  const s0 = Math.min(f0, f1) * g.total, s1 = Math.max(f0, f1) * g.total;
+  const ds = [s0, ...g.cum.filter((d) => d > s0 && d < s1), s1];
+  return ds.map((d) => proj.toLatLng(...g.at(d).p));
+}
+
+/** Punto de una línea a una fracción del largo (0..1). */
+export function pointOnLine(pts: LatLng[], f: number, proj: LocalProjection): LatLng {
+  const g = geom(pts, proj);
+  return proj.toLatLng(...g.at(Math.max(0, Math.min(1, f)) * g.total).p);
+}

@@ -4,9 +4,9 @@ import rusrLogo from "./assets/rio-uruguay-sim-racing.webp";
 import AdminPanel from "./app/AdminPanel";
 import { AdEditor } from "./app/AdEditor";
 import { KERB_DEFAULT, TIRE_DEFAULT } from "./core/textures";
-import { adPlacement, fractionOnWall } from "./app/adPlace";
+import { adPlacement, fractionOnWall, pointOnLine, spanOnLine } from "./app/adPlace";
 import { MapEditor, type CtrlPoint, type DecoShape } from "./app/MapEditor";
-import { AD_WALLS, CATALOG, catalog, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PointItem, type WallItem } from "./core/deco";
+import { AD_WALLS, CATALOG, catalog, PIT_LIMIT_DEFAULT, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type PointItem, type WallItem } from "./core/deco";
 import { Preview3D, type PreviewHandle } from "./app/Preview3D";
 import { chainWays, fetchRaceways, geocode, routeBetween, simplify, type OsmWay } from "./app/services";
 import { buildTrack, DEFAULT_PARAMS, type BuildParams, type TrackBuild } from "./core/build";
@@ -135,7 +135,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
 
 
   // Mapa
-  const cbRef = useRef({ snapNew, drawing, decoClick: (_p: LatLng) => {}, adMove: (_id: string, _p: LatLng) => {} });
+  const cbRef = useRef({ snapNew, drawing, decoClick: (_p: LatLng) => {}, adMove: (_id: string, _p: LatLng) => {}, markMove: (_id: string, _k: string, _p: LatLng) => {} });
   cbRef.current.snapNew = snapNew;
   cbRef.current.drawing = drawing;
   useEffect(() => {
@@ -160,6 +160,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
       onDecoClick: (p) => cbRef.current.decoClick(p),
       onDecoSelect: (id) => setSelDeco(id),
       onAdMove: (id, p) => cbRef.current.adMove?.(id, p),
+      onMarkMove: (id, key, p) => cbRef.current.markMove?.(id, key, p),
       onDecoMove: (id, p) => setDeco((ds) => ds.map((d) => (d.id === id && d.kind === "point" ? { ...d, lat: p.lat, lng: p.lng } : d))),
       onDecoDelete: (id) => setDeco((ds) => ds.filter((d) => d.id !== id)),
     });
@@ -493,6 +494,12 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
     setDeco((ds) => ds.map((d) => (d.id === id && d.kind === "wall" && d.ad ? { ...d, ad: { ...d.ad, pos: Math.round(fractionOnWall(d.pts, p, geo.proj) * 1000) / 1000 } } : d)));
   };
 
+  cbRef.current.markMove = (id: string, key: string, p: LatLng) => {
+    const geo = preview2D.geo;
+    if (!geo) return;
+    setDeco((ds) => ds.map((d) => (d.id === id && d.kind === "path" ? { ...d, [key]: Math.round(fractionOnWall(d.pts, p, geo.proj) * 1000) / 1000 } : d)));
+  };
+
   cbRef.current.decoClick = (p: LatLng) => {
     if (!tool) { setSelDeco(null); setStatus("Primero elegí en la lista de la izquierda qué querés poner (por ejemplo Guardarraíl) y después hacé clic en el mapa."); return; }
     const c = catalog(tool);
@@ -545,7 +552,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
     const id = uid();
     if (c.kind === "path") {
       if (zoneDraft.length < 2) return;
-      setDeco((d) => [...d, { id, kind: "path", type: c.type as "road" | "gravelroad", pts: zoneDraft, width: c.type === "gravelroad" ? 5 : 8 }]);
+      setDeco((d) => [...d, { id, kind: "path", type: c.type as PathItem["type"], pts: zoneDraft, width: c.type === "gravelroad" ? 5 : c.type === "pitroad" ? 12 : 8, ...(c.type === "pitroad" ? { lim0: PIT_LIMIT_DEFAULT[0], lim1: PIT_LIMIT_DEFAULT[1] } : {}) }]);
       setZoneDraft([]);
       setSelDeco(id);
       setStatus(`✔ Agregado: ${c.label}`);
@@ -580,6 +587,20 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
       if (d.kind === "wall" && d.ad?.img && preview2D.geo) {
         const pl = adPlacement(d.pts, d.type, d.ad, preview2D.geo.proj);
         return { ...base, line: d.pts, ad: { span: pl.span, at: pl.at, drag: !d.ad.repeat } };
+      }
+      if (d.kind === "path" && d.type === "pitroad" && preview2D.geo) {
+        const pr = preview2D.geo.proj;
+        const l0 = d.lim0 ?? PIT_LIMIT_DEFAULT[0], l1 = d.lim1 ?? PIT_LIMIT_DEFAULT[1];
+        return {
+          ...base,
+          line: d.pts,
+          spans: [{ line: spanOnLine(d.pts, l0, l1, pr), color: "#ffd600", dash: "8 6" }],
+          marks: [
+            { key: "lim0", at: pointOnLine(d.pts, l0, pr), html: "🟢", tip: "Arranca el limitador (arrastrá por la calle)" },
+            { key: "lim1", at: pointOnLine(d.pts, l1, pr), html: "🏁", tip: "Termina el limitador (arrastrá por la calle)" },
+            { key: "_in", at: d.pts[0], html: "▶", tip: "Entrada (donde empezaste a dibujar)", fixed: true },
+          ],
+        };
       }
       if (d.kind === "path" || d.kind === "wall") return { ...base, line: d.pts };
       if (d.kind === "zone") return { ...base, poly: d.poly };
@@ -890,6 +911,24 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
                 <b>{sd.width} m</b>
               </label>
             )}
+            {sd.kind === "path" && sd.type === "pitroad" && (
+              <>
+                <label className="row">
+                  <span>🟢 Arranca el limitador</span>
+                  <input type="range" min={0} max={1} step={0.01} value={sd.lim0 ?? PIT_LIMIT_DEFAULT[0]} onChange={(e) => updDeco(sd.id, { lim0: Math.min(+e.target.value, (sd.lim1 ?? PIT_LIMIT_DEFAULT[1]) - 0.02) })} />
+                  <b>{Math.round((sd.lim0 ?? PIT_LIMIT_DEFAULT[0]) * 100)}%</b>
+                </label>
+                <label className="row">
+                  <span>🏁 Termina el limitador</span>
+                  <input type="range" min={0} max={1} step={0.01} value={sd.lim1 ?? PIT_LIMIT_DEFAULT[1]} onChange={(e) => updDeco(sd.id, { lim1: Math.max(+e.target.value, (sd.lim0 ?? PIT_LIMIT_DEFAULT[0]) + 0.02) })} />
+                  <b>{Math.round((sd.lim1 ?? PIT_LIMIT_DEFAULT[1]) * 100)}%</b>
+                </label>
+                <button onClick={() => updDeco(sd.id, { pts: [...sd.pts].reverse(), lim0: 1 - (sd.lim1 ?? PIT_LIMIT_DEFAULT[1]), lim1: 1 - (sd.lim0 ?? PIT_LIMIT_DEFAULT[0]) })}>⇄ Invertir sentido (entrada ↔ salida)</button>
+                <p className="hint">
+                  En el mapa: ▶ es la entrada, y el tramo amarillo es donde va el limitador. Arrastrá 🟢 y 🏁 para moverlos. Ahí se pintan las líneas blancas y los boxes se ubican adentro de ese tramo.
+                </p>
+              </>
+            )}
             {sd.kind === "point" && (
               <>
                 <label className="check">
@@ -1063,6 +1102,9 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
           {colorPair("tireColors", "Colores de gomas", TIRE_DEFAULT)}
           {num("terrainMargin", "Terreno alrededor", 60, 400, 10)}
           {num("gridSlots", "Lugares de grilla", 2, 30, 1, "")}
+          <label className="check">
+            <input type="checkbox" checked={params.gridBoxes !== false} onChange={(e) => setParams({ ...params, gridBoxes: e.target.checked })} /> Pintar cajones de largada
+          </label>
         </section>
 
         <section>
