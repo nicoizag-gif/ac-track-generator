@@ -183,29 +183,63 @@ function solidStrip(mb: MeshBuilder, P: V3[], width: number, height: number, uvm
 }
 
 /**
- * Publicidad pintada sobre las dos caras de un muro (apenas separada para que no parpadee).
- * La imagen se repite a lo largo; del otro lado se recorre al revés para que se lea bien.
+ * Publicidad pintada sobre las caras de un muro (apenas separada para que no parpadee).
+ * Una sola vez centrada en `pos` (0..1 del largo), o repetida a lo largo de todo el muro.
+ * Del lado -perp se recorre al revés para que se lea bien.
  */
-function adStrip(mb: MeshBuilder, P: V3[], width: number, y0: number, y1: number, panelLen: number) {
+function adStrip(mb: MeshBuilder, P: V3[], width: number, y0: number, y1: number, panelLen: number, spec: AdSpec) {
   const n = P.length;
   const perp: V2[] = P.map((_, i) => {
     const a = P[Math.max(0, i - 1)], b = P[Math.min(n - 1, i + 1)];
     const dx = b[0] - a[0], dz = b[2] - a[2], l = Math.hypot(dx, dz) || 1;
     return [-dz / l, dx / l];
   });
-  const off = width / 2 + 0.012;
-  const L = (i: number, s: number, y: number): V3 => [P[i][0] + perp[i][0] * s * off, P[i][1] + y, P[i][2] + perp[i][1] * s * off];
   const cum = [0];
   for (let i = 0; i < n - 1; i++) cum.push(cum[i] + Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][2] - P[i][2]));
   const total = cum[n - 1];
-  // que entren paneles enteros
-  const reps = Math.max(1, Math.round(total / panelLen));
-  const k = reps / total;
-  for (let i = 0; i < n - 1; i++) {
-    const nn: V3 = [perp[i][0], 0, perp[i][1]];
-    // mirando desde el lado +perp, A→B va hacia la derecha del que mira → u crece; del otro lado, al revés
-    quad(mb, L(i, 1, y1), L(i + 1, 1, y1), L(i, 1, y0), L(i + 1, 1, y0), nn, [cum[i] * k, 0, cum[i + 1] * k, 1]);
-    quad(mb, L(i + 1, -1, y1), L(i, -1, y1), L(i + 1, -1, y0), L(i, -1, y0), [-nn[0], 0, -nn[2]], [(total - cum[i + 1]) * k, 0, (total - cum[i]) * k, 1]);
+  if (total < 0.5) return;
+  const off = width / 2 + 0.012;
+  /** punto sobre la cara `s` a la distancia `d` del inicio */
+  const at = (d: number, s: number, y: number): V3 => {
+    let i = 0;
+    while (i < n - 2 && cum[i + 1] < d) i++;
+    const t = Math.max(0, Math.min(1, (d - cum[i]) / (cum[i + 1] - cum[i] || 1)));
+    const px = P[i][0] + (P[i + 1][0] - P[i][0]) * t, pz = P[i][2] + (P[i + 1][2] - P[i][2]) * t, py = P[i][1] + (P[i + 1][1] - P[i][1]) * t;
+    let qx = perp[i][0] + (perp[i + 1][0] - perp[i][0]) * t, qz = perp[i][1] + (perp[i + 1][1] - perp[i][1]) * t;
+    const l = Math.hypot(qx, qz) || 1;
+    qx /= l; qz /= l;
+    return [px + qx * s * off, py + y, pz + qz * s * off];
+  };
+  const nrm = (d: number, s: number): V3 => {
+    let i = 0;
+    while (i < n - 2 && cum[i + 1] < d) i++;
+    return [perp[i][0] * s, 0, perp[i][1] * s];
+  };
+  // tramo que ocupa la publicidad [s0, s1] y cómo se mapea u
+  let s0: number, s1: number, uOf: (d: number) => number;
+  if (spec.repeat) {
+    s0 = 0; s1 = total;
+    const k = Math.max(1, Math.round(total / panelLen)) / total; // paneles enteros
+    uOf = (d) => d * k;
+  } else {
+    const L = Math.min(panelLen, total);
+    const c = Math.max(L / 2, Math.min(total - L / 2, (spec.pos ?? 0.5) * total));
+    s0 = c - L / 2; s1 = c + L / 2;
+    uOf = (d) => (d - s0) / L;
+  }
+  // cortes: bordes del tramo + vértices del muro que caen adentro
+  const cuts = [s0, ...cum.filter((d) => d > s0 + 1e-3 && d < s1 - 1e-3), s1];
+  const side = spec.side ?? "both";
+  for (let j = 0; j < cuts.length - 1; j++) {
+    const da = cuts[j], db = cuts[j + 1];
+    const mid = (da + db) / 2;
+    // lado +perp ("a"): de izquierda a derecha para el que mira, u crece con la distancia
+    if (side !== "b") quad(mb, at(da, 1, y1), at(db, 1, y1), at(da, 1, y0), at(db, 1, y0), nrm(mid, 1), [uOf(da), 0, uOf(db), 1]);
+    // lado -perp ("b"): se recorre al revés
+    if (side !== "a") {
+      const ua = spec.repeat ? uOf(total - da) : 1 - uOf(da), ub = spec.repeat ? uOf(total - db) : 1 - uOf(db);
+      quad(mb, at(db, -1, y1), at(da, -1, y1), at(db, -1, y0), at(da, -1, y0), nrm(mid, -1), [ub, 0, ua, 1]);
+    }
   }
 }
 
@@ -293,7 +327,7 @@ function buildAlong(b: Bins, ctx: DecoContext, type: string, P: V3[], flip = fal
   const ad = (type === "concrete" || type === "pitwall" || type === "tirewall") ? b.ad(adSpec) : null;
   if (ad) {
     const [w, y0, y1] = type === "concrete" ? [0.6, 0.1, 0.92] : type === "pitwall" ? [0.5, 0.12, 1.12] : [1.1, 0.12, 0.84];
-    adStrip(b.get(ad.mat), P, w, y0, y1, (y1 - y0) * ad.aspect);
+    adStrip(b.get(ad.mat), P, w, y0, y1, (y1 - y0) * ad.aspect, adSpec!);
   }
   if (type === "mhrow") parkedRow(ctx, P, 3.6, flip, (fr) => motorhome(b, fr));
   if (type === "busrow") parkedRow(ctx, P, 3.8, flip, (fr, k) => bus(b, fr, k));

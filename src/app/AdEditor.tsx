@@ -16,7 +16,7 @@ function canvas(w: number, h: number) {
 }
 
 /** Arma la imagen (PNG data URL) a partir de un texto. */
-export function renderText(text: string, fg: string, bg: string, kind: "billboard" | "wall"): string {
+export function renderText(text: string, fg: string, bg: string, kind: "billboard" | "wall"): { img: string; aspect: number } {
   const t = text.trim() || " ";
   if (kind === "billboard") {
     const [c, g] = canvas(BB_W, BB_H);
@@ -29,7 +29,7 @@ export function renderText(text: string, fg: string, bg: string, kind: "billboar
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.fillText(t, BB_W / 2, BB_H / 2 + px * 0.05);
-    return c.toDataURL("image/png");
+    return { img: c.toDataURL("image/png"), aspect: BB_W / BB_H };
   }
   // paredón: franja de 128 px de alto, se repite a lo largo del muro
   const H = 128;
@@ -38,7 +38,7 @@ export function renderText(text: string, fg: string, bg: string, kind: "billboar
   m.font = font(px);
   let tw = m.measureText(t).width;
   if (tw > 1800) { px = Math.floor((px * 1800) / tw); m.font = font(px); tw = m.measureText(t).width; }
-  const W = Math.ceil(tw + H * 1.2); // espacio entre repeticiones
+  const W = Math.ceil(tw + H * 0.8); // margen a los costados
   const [c, g] = canvas(W, H);
   g.fillStyle = bg;
   g.fillRect(0, 0, W, H);
@@ -47,11 +47,11 @@ export function renderText(text: string, fg: string, bg: string, kind: "billboar
   g.textAlign = "center";
   g.textBaseline = "middle";
   g.fillText(t, W / 2, H / 2 + px * 0.05);
-  return c.toDataURL("image/png");
+  return { img: c.toDataURL("image/png"), aspect: W / H };
 }
 
 /** Ajusta una imagen subida al formato del cartel o del paredón. */
-function renderImage(img: HTMLImageElement, kind: "billboard" | "wall"): string {
+function renderImage(img: HTMLImageElement, kind: "billboard" | "wall"): { img: string; aspect: number } {
   if (kind === "billboard") {
     const [c, g] = canvas(BB_W, BB_H);
     g.fillStyle = "#ffffff";
@@ -59,7 +59,7 @@ function renderImage(img: HTMLImageElement, kind: "billboard" | "wall"): string 
     const s = Math.min(BB_W / img.width, BB_H / img.height);
     const w = img.width * s, h = img.height * s;
     g.drawImage(img, (BB_W - w) / 2, (BB_H - h) / 2, w, h);
-    return c.toDataURL("image/png");
+    return { img: c.toDataURL("image/png"), aspect: BB_W / BB_H };
   }
   const H = 160;
   const s = H / img.height;
@@ -69,18 +69,19 @@ function renderImage(img: HTMLImageElement, kind: "billboard" | "wall"): string 
   g.fillStyle = "#ffffff";
   g.fillRect(0, 0, w + pad * 2, H);
   g.drawImage(img, pad, 0, w, H);
-  return c.toDataURL("image/png");
+  return { img: c.toDataURL("image/png"), aspect: (w + pad * 2) / H };
 }
 
-export function AdEditor({ spec, kind, onChange }: { spec?: AdSpec; kind: "billboard" | "wall"; onChange: (s: AdSpec | undefined) => void }) {
+export function AdEditor({ spec, kind, onChange, trackSide = null }: { spec?: AdSpec; kind: "billboard" | "wall"; onChange: (s: AdSpec | undefined) => void; trackSide?: "a" | "b" | null }) {
   const file = useRef<HTMLInputElement>(null);
   const [err, setErr] = useState("");
   const mode = spec?.mode ?? null;
   const fg = spec?.fg ?? "#ffffff", bg = spec?.bg ?? "#1565c0";
 
   const setText = (patch: Partial<AdSpec>) => {
-    const next: AdSpec = { mode: "text", text: spec?.text ?? "", fg, bg, ...patch };
-    next.img = next.text?.trim() ? renderText(next.text, next.fg!, next.bg!, kind) : undefined;
+    const next: AdSpec = { ...spec, mode: "text", text: spec?.text ?? "", fg, bg, ...patch };
+    if (next.text?.trim()) Object.assign(next, renderText(next.text, next.fg!, next.bg!, kind));
+    else { next.img = undefined; next.aspect = undefined; }
     onChange(next);
   };
 
@@ -91,7 +92,7 @@ export function AdEditor({ spec, kind, onChange }: { spec?: AdSpec; kind: "billb
     const url = URL.createObjectURL(f);
     const img = new Image();
     img.onload = () => {
-      onChange({ mode: "image", img: renderImage(img, kind) });
+      onChange({ ...spec, mode: "image", text: undefined, ...renderImage(img, kind) });
       URL.revokeObjectURL(url);
     };
     img.onerror = () => setErr("No pude abrir esa imagen. Probá con un JPG o PNG.");
@@ -118,10 +119,40 @@ export function AdEditor({ spec, kind, onChange }: { spec?: AdSpec; kind: "billb
       )}
       {spec?.img && <img className="adthumb" src={spec.img} alt="vista previa" />}
       {err && <p className="hint err">{err}</p>}
+      {kind === "wall" && spec?.img && (() => {
+        const place = (patch: Partial<AdSpec>) => onChange({ ...spec, ...patch });
+        const sides: [AdSpec["side"], string][] = trackSide
+          ? [["both", "Los dos lados"], [trackSide, "Lado de la pista"], [trackSide === "a" ? "b" : "a", "Lado de afuera"]]
+          : [["both", "Los dos lados"], ["a", "Un lado"], ["b", "El otro lado"]];
+        return (
+          <>
+            <label className="check">
+              <input type="checkbox" checked={!!spec.repeat} onChange={(e) => place({ repeat: e.target.checked })} /> Repetir a lo largo de todo el muro
+            </label>
+            {!spec.repeat && (
+              <label className="row">
+                <span>Dónde va</span>
+                <input type="range" min={0} max={1} step={0.01} value={spec.pos ?? 0.5} onChange={(e) => place({ pos: +e.target.value })} />
+                <b>{Math.round((spec.pos ?? 0.5) * 100)}%</b>
+              </label>
+            )}
+            <div className="btns">
+              <span>Se ve de:</span>
+              {sides.map(([v, l]) => (
+                <button key={l} className={(spec.side ?? "both") === v ? "on" : ""} onClick={() => place({ side: v })}>{l}</button>
+              ))}
+            </div>
+          </>
+        );
+      })()}
       <p className="hint">
         {kind === "billboard"
           ? "La imagen se ajusta al cartel (7,8 × 2,3 m). Conviene que sea apaisada, unas 3,5 veces más ancha que alta."
-          : "Se repite a lo largo de todo el paredón, de los dos lados. Generá de nuevo para verlo en 3D."}
+          : spec?.img
+            ? spec.repeat
+              ? "Se repite en todo el muro. Generá de nuevo para verlo en 3D."
+              : "En el mapa está marcada en rojo y blanco: arrastrá el 🪧 por el muro o usá la barra para ubicarla (0% = donde empezaste a dibujar el muro). Generá de nuevo para verlo en 3D."
+            : "Escribí un texto o subí una imagen. Va pintado una sola vez y vos elegís dónde."}
       </p>
     </div>
   );

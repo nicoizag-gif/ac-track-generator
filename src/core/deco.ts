@@ -34,6 +34,11 @@ export interface AdSpec {
   text?: string;
   fg?: string;
   bg?: string;
+  // sólo paredones:
+  repeat?: boolean; // repetir a lo largo de todo el muro (si no, una sola vez)
+  pos?: number; // 0..1: dónde va a lo largo del muro (centro del cartel)
+  side?: "both" | "a" | "b"; // de qué lado del muro se ve
+  aspect?: number; // ancho/alto de la imagen (para saber cuánto ocupa)
 }
 
 export interface ZoneItem {

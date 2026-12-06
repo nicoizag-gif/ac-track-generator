@@ -3,6 +3,7 @@ import acLogo from "./assets/ac-track-generator.webp";
 import rusrLogo from "./assets/rio-uruguay-sim-racing.webp";
 import AdminPanel from "./app/AdminPanel";
 import { AdEditor } from "./app/AdEditor";
+import { adPlacement, fractionOnWall } from "./app/adPlace";
 import { MapEditor, type CtrlPoint, type DecoShape } from "./app/MapEditor";
 import { AD_WALLS, CATALOG, catalog, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PointItem, type WallItem } from "./core/deco";
 import { Preview3D, type PreviewHandle } from "./app/Preview3D";
@@ -133,7 +134,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
 
 
   // Mapa
-  const cbRef = useRef({ snapNew, drawing, decoClick: (_p: LatLng) => {} });
+  const cbRef = useRef({ snapNew, drawing, decoClick: (_p: LatLng) => {}, adMove: (_id: string, _p: LatLng) => {} });
   cbRef.current.snapNew = snapNew;
   cbRef.current.drawing = drawing;
   useEffect(() => {
@@ -157,6 +158,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
         }),
       onDecoClick: (p) => cbRef.current.decoClick(p),
       onDecoSelect: (id) => setSelDeco(id),
+      onAdMove: (id, p) => cbRef.current.adMove?.(id, p),
       onDecoMove: (id, p) => setDeco((ds) => ds.map((d) => (d.id === id && d.kind === "point" ? { ...d, lat: p.lat, lng: p.lng } : d))),
       onDecoDelete: (id) => setDeco((ds) => ds.filter((d) => d.id !== id)),
     });
@@ -484,6 +486,12 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
     return out;
   }
 
+  cbRef.current.adMove = (id: string, p: LatLng) => {
+    const geo = preview2D.geo;
+    if (!geo) return;
+    setDeco((ds) => ds.map((d) => (d.id === id && d.kind === "wall" && d.ad ? { ...d, ad: { ...d.ad, pos: Math.round(fractionOnWall(d.pts, p, geo.proj) * 1000) / 1000 } } : d)));
+  };
+
   cbRef.current.decoClick = (p: LatLng) => {
     if (!tool) { setSelDeco(null); setStatus("Primero elegí en la lista de la izquierda qué querés poner (por ejemplo Guardarraíl) y después hacé clic en el mapa."); return; }
     const c = catalog(tool);
@@ -568,6 +576,10 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
       const c = catalog(d.type);
       const base = { id: d.id, kind: d.kind === "path" || d.kind === "wall" ? ("linear" as const) : d.kind, color: c.color, icon: c.icon, label: c.label, selected: d.id === selDeco };
       if (d.kind === "linear") return { ...base, line: linearLine(d) };
+      if (d.kind === "wall" && d.ad?.img && preview2D.geo) {
+        const pl = adPlacement(d.pts, d.type, d.ad, preview2D.geo.proj);
+        return { ...base, line: d.pts, ad: { span: pl.span, at: pl.at, drag: !d.ad.repeat } };
+      }
       if (d.kind === "path" || d.kind === "wall") return { ...base, line: d.pts };
       if (d.kind === "zone") return { ...base, poly: d.poly };
       return { ...base, at: { lat: (d as PointItem).lat, lng: (d as PointItem).lng } };
@@ -824,7 +836,13 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
               <AdEditor key={sd.id} kind="billboard" spec={sd.ad} onChange={(ad) => updDeco(sd.id, { ad })} />
             )}
             {sd.kind === "wall" && AD_WALLS.includes(sd.type) && (
-              <AdEditor key={sd.id} kind="wall" spec={sd.ad} onChange={(ad) => updDeco(sd.id, { ad })} />
+              <AdEditor
+                key={sd.id}
+                kind="wall"
+                spec={sd.ad}
+                trackSide={sd.ad?.img && preview2D.geo ? adPlacement(sd.pts, sd.type, sd.ad, preview2D.geo.proj, preview2D.geo.pts).trackSide : null}
+                onChange={(ad) => updDeco(sd.id, { ad })}
+              />
             )}
             {sd.kind === "zone" && sd.type === "forest" && (
               <label className="row">

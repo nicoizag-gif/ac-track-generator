@@ -5,8 +5,10 @@ const c = { lat: -34.69, lng: -58.46 };
 const m = (dx: number, dz: number) => ({ lat: c.lat - dz / 111320, lng: c.lng + dx / (111320 * Math.cos((c.lat * Math.PI) / 180)) });
 const ctrl = [m(0, 0), m(600, 0), m(800, 150), m(700, 350), m(450, 300), m(-150, 200)];
 const img = "data:image/png;base64," + Buffer.from(encode({ width: 8, height: 2, data: new Uint8Array(64).fill(200), channels: 4, depth: 8 })).toString("base64");
+const variants: any[] = [{}, { repeat: true }, { pos: 0 }, { pos: 1, side: "a" }, { pos: 0.3, side: "b" }, { repeat: true, side: "b" }];
+for (const v of variants) {
 const deco: any[] = [
-  { id: "a", kind: "wall", type: "pitwall", pts: [m(50, -25), m(300, -25), m(420, 40)], ad: { mode: "text", img } },
+  { id: "a", kind: "wall", type: "pitwall", pts: [m(50, -25), m(300, -25), m(420, 40)], ad: { mode: "text", img, ...v } },
   { id: "b", kind: "point", type: "billboard", ...m(500, -30), yaw: null, seed: 1, ad: { mode: "image", img } },
 ];
 const b = buildTrack(ctrl, new FunctionDem(() => 10), DEFAULT_PARAMS, deco);
@@ -29,5 +31,8 @@ for (const me of b.meshes.filter((x) => x.material.startsWith("ad_"))) {
       if (Math.abs(along) > 0.1) (along * du > 0 && ccw ? good++ : bad++);
     }
   }
-  console.log(me.name, me.material, "bien", good, "mal", bad);
+  let umin = Infinity, umax = -Infinity;
+  for (let q = 0; q < U.length; q += 2) { umin = Math.min(umin, U[q]); umax = Math.max(umax, U[q]); }
+  console.log(JSON.stringify(v), "triángulos", I.length / 3, "bien", good, "mal", bad, "u", umin.toFixed(2), umax.toFixed(2));
+}
 }

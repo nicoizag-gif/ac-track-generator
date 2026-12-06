@@ -13,6 +13,8 @@ export interface DecoShape {
   at?: LatLng;
   poly?: LatLng[];
   selected: boolean;
+  /** publicidad de un paredón: tramo que ocupa y centro (arrastrable si `drag`) */
+  ad?: { span: LatLng[]; at: LatLng; drag: boolean };
 }
 
 export interface CtrlPoint {
@@ -31,6 +33,7 @@ export interface EditorCallbacks {
   onDecoClick(p: LatLng): void;
   onDecoSelect(id: string | null): void;
   onDecoMove(id: string, p: LatLng): void;
+  onAdMove(id: string, p: LatLng): void;
   onDecoDelete(id: string): void;
 }
 
@@ -178,6 +181,17 @@ export class MapEditor {
         pl.bindTooltip(s.label, { sticky: true });
         pl.on("click", sel).on("contextmenu", del);
         pl.addTo(this.decoLayer);
+        if (s.ad && s.ad.span.length > 1) {
+          L.polyline(s.ad.span, { color: "#ffffff", weight: 9, opacity: 1, interactive: false }).addTo(this.decoLayer);
+          L.polyline(s.ad.span, { color: "#e53935", weight: 9, dashArray: "4 6", opacity: 1, interactive: false }).addTo(this.decoLayer);
+        }
+        if (s.ad && s.selected) {
+          const icon = L.divIcon({ className: "", html: `<div class="dk sel adk" title="Arrastrá para moverla">🪧</div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
+          const mk = L.marker([s.ad.at.lat, s.ad.at.lng], { icon, draggable: s.ad.drag && this.mode === "deco", keyboard: false, zIndexOffset: 1000 });
+          mk.bindTooltip(s.ad.drag ? "Publicidad: arrastrala por el muro" : "Publicidad (repetida en todo el muro)");
+          mk.on("dragend", () => this.cb.onAdMove(s.id, mk.getLatLng()));
+          mk.addTo(this.decoLayer);
+        }
       } else if (s.kind === "zone" && s.poly) {
         const pg = L.polygon(s.poly, { color: s.selected ? "#ffcc00" : s.color, weight: s.selected ? 3 : 2, fillColor: s.color, fillOpacity: 0.55, interactive });
         pg.bindTooltip(s.label, { sticky: true });
