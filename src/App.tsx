@@ -3,6 +3,7 @@ import acLogo from "./assets/ac-track-generator.webp";
 import rusrLogo from "./assets/rio-uruguay-sim-racing.webp";
 import AdminPanel from "./app/AdminPanel";
 import { AdEditor } from "./app/AdEditor";
+import { KERB_DEFAULT, TIRE_DEFAULT } from "./core/textures";
 import { adPlacement, fractionOnWall } from "./app/adPlace";
 import { MapEditor, type CtrlPoint, type DecoShape } from "./app/MapEditor";
 import { AD_WALLS, CATALOG, catalog, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PointItem, type WallItem } from "./core/deco";
@@ -522,13 +523,13 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
     let f0 = pending.f, f1 = loc.f;
     if ((f1 - f0 + 1) % 1 > 0.5) [f0, f1] = [f1, f0]; // siempre el tramo corto
     const lat = (pending.lat + loc.lat) / 2;
-    if (c.type === "nokerb" || c.type === "addkerb") {
+    if (c.type === "nokerb" || c.type === "addkerb" || c.type === "noline") {
       const both = Math.abs(lat) < params.roadWidth / 4;
       const it: LinearItem = { id: uid(), kind: "linear", type: c.type, f0, f1, side: both ? 0 : lat >= 0 ? 1 : -1, offset: edgeDist - params.stripWidth / 2 };
       setDeco((d) => [...d, it]);
       setSelDeco(it.id);
       setPending(null);
-      setStatus(`✔ Tramo ${c.type === "addkerb" ? "con" : "sin"} piano (${both ? "los dos lados" : lat >= 0 ? "lado izquierdo" : "lado derecho"}). Generá de nuevo para verlo.`);
+      setStatus(`✔ Tramo ${c.type === "addkerb" ? "con piano" : c.type === "noline" ? "sin línea blanca" : "sin piano"} (${both ? "los dos lados" : lat >= 0 ? "lado izquierdo" : "lado derecho"}). Generá de nuevo para verlo.`);
       return;
     }
     const it: LinearItem = { id: uid(), kind: "linear", type: c.type as LinearItem["type"], f0, f1, side: lat >= 0 ? 1 : -1, offset: Math.min(120, Math.max(c.type === "pitlane" ? edgeDist + PIT_WIDTH / 2 + 3 : edgeDist + 1, Math.round(Math.abs(lat)))) };
@@ -821,7 +822,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
         {sd && (
           <div className="selbox">
             <b>Seleccionado: {catalog(sd.type).icon} {catalog(sd.type).label}</b>
-            {sd.kind === "linear" && (sd.type === "nokerb" || sd.type === "addkerb") && (
+            {sd.kind === "linear" && (sd.type === "nokerb" || sd.type === "addkerb" || sd.type === "noline") && (
               <div className="btns">
                 <span>Lado:</span>
                 {([[1, "Izquierdo"], [-1, "Derecho"], [0, "Ambos"]] as const).map(([v, l]) => (
@@ -831,6 +832,27 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
             )}
             {sd.kind === "wall" && ["mhrow", "busrow", "truckrow"].includes(sd.type) && (
               <button onClick={() => updDeco(sd.id, { flip: !sd.flip })}>⇄ Dar vuelta los vehículos</button>
+            )}
+            {sd.kind === "point" && sd.type === "gantrylight" && (
+              <label className="row">
+                <span>Largo del brazo</span>
+                <input type="range" min={2} max={20} step={0.5} value={sd.size ?? 7} onChange={(e) => updDeco(sd.id, { size: +e.target.value })} />
+                <b>{sd.size ?? 7} m</b>
+              </label>
+            )}
+            {sd.kind === "point" && sd.type === "arch" && (
+              <>
+                <label className="row">
+                  <span>Ancho (paso libre)</span>
+                  <input type="range" min={3} max={30} step={0.5} value={sd.size ?? 10} onChange={(e) => updDeco(sd.id, { size: +e.target.value })} />
+                  <b>{sd.size ?? 10} m</b>
+                </label>
+                <label className="row">
+                  <span>Color</span>
+                  <input type="color" value={sd.color ?? "#1e88e5"} onChange={(e) => updDeco(sd.id, { color: e.target.value })} />
+                </label>
+                <AdEditor key={sd.id} kind="arch" spec={sd.ad} onChange={(ad) => updDeco(sd.id, { ad })} />
+              </>
             )}
             {sd.kind === "point" && sd.type === "billboard" && (
               <AdEditor key={sd.id} kind="billboard" spec={sd.ad} onChange={(ad) => updDeco(sd.id, { ad })} />
@@ -851,7 +873,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
                 <b>{sd.spacing ?? 8} m</b>
               </label>
             )}
-            {sd.kind === "linear" && sd.type !== "nokerb" && sd.type !== "addkerb" && (
+            {sd.kind === "linear" && sd.type !== "nokerb" && sd.type !== "addkerb" && sd.type !== "noline" && (
               <>
                 <label className="row">
                   <span>Distancia al centro</span>
@@ -871,7 +893,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
             {sd.kind === "point" && (
               <>
                 <label className="check">
-                  <input type="checkbox" checked={sd.yaw == null} onChange={(e) => updDeco(sd.id, { yaw: e.target.checked ? null : 0 })} /> Mirar hacia la pista
+                  <input type="checkbox" checked={sd.yaw == null} onChange={(e) => updDeco(sd.id, { yaw: e.target.checked ? null : 0 })} /> {sd.type === "arch" ? "Cruzado sobre el camino (automático)" : "Mirar hacia la pista"}
                 </label>
                 {sd.yaw != null && (
                   <label className="row">
@@ -899,6 +921,18 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
     );
   }
 
+  const colorPair = (k: "kerbColors" | "tireColors", label: string, def: [string, string]) => {
+    const v = params[k] ?? def;
+    const set = (i: 0 | 1, c: string) => setParams({ ...params, [k]: (i === 0 ? [c, v[1]] : [v[0], c]) as [string, string] });
+    return (
+      <label className="row colorpair">
+        <span>{label}</span>
+        <span className="color">1 <input type="color" value={v[0]} onChange={(e) => set(0, e.target.value)} /></span>
+        <span className="color">2 <input type="color" value={v[1]} onChange={(e) => set(1, e.target.value)} /></span>
+        {params[k] && <button title="Volver a los de fábrica" onClick={(e) => { e.preventDefault(); const { [k]: _, ...rest } = params; setParams(rest as BuildParams); }}>↺</button>}
+      </label>
+    );
+  };
   const num = (k: keyof BuildParams, label: string, min: number, max: number, step: number, unit = "m") => (
     <label className="row">
       <span>{label}</span>
@@ -1025,6 +1059,8 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
           {num("elevationSmoothing", "Suavizado de altura", 5, 80, 1)}
           {num("reliefPercent", "Relieve", 0, 100, 5, "%")}
           {num("kerbRadius", "Pianos si radio <", 40, 400, 10)}
+          {colorPair("kerbColors", "Colores de pianos", KERB_DEFAULT)}
+          {colorPair("tireColors", "Colores de gomas", TIRE_DEFAULT)}
           {num("terrainMargin", "Terreno alrededor", 60, 400, 10)}
           {num("gridSlots", "Lugares de grilla", 2, 30, 1, "")}
         </section>

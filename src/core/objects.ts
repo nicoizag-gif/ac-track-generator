@@ -41,6 +41,23 @@ class Bins {
     this.textures.set(mat, img);
     return { mat, aspect: img.width / img.height };
   }
+  /** Material de un color liso elegido por el usuario (#rrggbb). */
+  color(hex: string | undefined, fallback: string): string {
+    const m = /^#([0-9a-f]{6})$/i.exec(hex ?? "");
+    if (!m) return fallback;
+    const name = `col_${m[1].toLowerCase()}`;
+    if (!this.textures.has(name)) {
+      const v = parseInt(m[1], 16), c = [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+      const S = 32, data = new Uint8Array(S * S * 4);
+      for (let y = 0; y < S; y++)
+        for (let x = 0; x < S; x++) {
+          const k = 0.9 + 0.1 * Math.sin((y / S) * Math.PI); // un poco de volumen
+          data.set([c[0] * k, c[1] * k, c[2] * k, 255], (y * S + x) * 4);
+        }
+      this.textures.set(name, { width: S, height: S, data });
+    }
+    return name;
+  }
   get(mat: string) {
     let mb = this.map.get(mat);
     if (!mb) this.map.set(mat, (mb = new MeshBuilder()));
@@ -539,10 +556,59 @@ function tent(b: Bins, fr: Frame, k: number) {
   }
 }
 
-/** Pila de 2 cubiertas (la de arriba alterna rojo/blanco). */
+/** Pila de 2 cubiertas; las pilas alternan color 1 / color 2. */
 function tireStack(b: Bins, fr: Frame, k: number) {
-  prism(b.get("tires"), fr, 0, 0, -0.3, 0.25, 0.3, 8, 1);
-  prism(b.get(k % 2 ? "white" : "red"), fr, 0, 0, 0.25, 0.5, 0.3, 8, 1);
+  const m = b.get(k % 2 ? "tirepaint2" : "tirepaint1");
+  prism(m, fr, 0, 0, -0.3, 0.25, 0.3, 10, 2);
+  prism(m, fr, 0, 0, 0.25, 0.5, 0.3, 10, 2);
+}
+
+/** Cilindro horizontal a lo largo del eje X local (tubos del arco inflable). */
+function tubeX(mb: MeshBuilder, fr: Frame, x0: number, x1: number, y: number, z: number, r: number, seg = 12) {
+  for (let i = 0; i < seg; i++) {
+    const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2, am = (a0 + a1) / 2;
+    const A = (x: number, a: number) => fr.p(x, y + Math.sin(a) * r, z + Math.cos(a) * r);
+    quad(mb, A(x0, a1), A(x1, a1), A(x0, a0), A(x1, a0), fr.d(0, Math.sin(am), Math.cos(am)), [x0 / 4, i / seg, x1 / 4, (i + 1) / seg]);
+  }
+}
+
+/** Semáforo de pórtico (como el de los kartódromos): dos postes, brazo reticulado y caja con 6 luces. */
+function gantryLight(b: Bins, fr: Frame, arm: number) {
+  const Y = b.get("yellow");
+  const H = 4.6; // altura del brazo
+  for (const z of [-0.5, 0.5]) prism(Y, fr, 0, z, -0.5, H + 0.2, 0.07, 8);
+  // brazo: dos caños paralelos con travesaños
+  for (const y of [H - 0.35, H]) box(Y, fr, -0.05, y - 0.05, -1.2, 0.05, y + 0.05, arm);
+  for (let z = -1.2; z <= arm; z += 0.9) box(Y, fr, -0.03, H - 0.35, z - 0.03, 0.03, H, z + 0.03);
+  // caja de luces colgada en la punta, mirando a lo largo de la pista
+  const zc = arm - 0.5;
+  box(Y, fr, -0.03, H - 0.75, zc - 0.03, 0.03, H - 0.35, zc + 0.03);
+  box(b.get("dark"), fr, -0.18, H - 1.45, zc - 0.5, 0.18, H - 0.75, zc + 0.5);
+  for (const sx of [-1, 1])
+    for (const ly of [H - 1.28, H - 0.95])
+      for (const lz of [-0.3, 0, 0.3]) box(b.get("light"), fr, sx > 0 ? 0.18 : -0.2, ly - 0.1, zc + lz - 0.1, sx > 0 ? 0.2 : -0.18, ly + 0.1, zc + lz + 0.1);
+  box(b.collision, fr, -0.25, -0.5, -0.75, 0.25, 3, 0.75);
+}
+
+/** Arco inflable: dos patas y un tubo arriba, con el logo de los dos lados. */
+function inflatableArch(b: Bins, fr: Frame, w: number, mat: string, ad: { mat: string; aspect: number } | null) {
+  const M = b.get(mat);
+  const R = 0.75, H = 5.2;
+  const xl = -w / 2 - R, xr = w / 2 + R;
+  for (const x of [xl, xr]) {
+    prism(M, fr, x, 0, -0.4, H, R, 14, 3);
+    box(b.get("dark"), fr, x - R - 0.1, -0.4, -R - 0.1, x + R + 0.1, 0.12, R + 0.1); // base con lastre
+    box(b.collision, fr, x - R, -0.5, -R, x + R, 3, R);
+  }
+  tubeX(M, fr, xl - R * 0.6, xr + R * 0.6, H, 0, R * 1.05, 16);
+  // logo: panel sobre el tubo, de los dos lados
+  if (ad) {
+    const ph = 1.25, pl = Math.min(w + R, ph * ad.aspect);
+    const y0 = H - ph / 2, y1 = H + ph / 2, d = R * 1.05 + 0.03;
+    const m = b.get(ad.mat);
+    quad(m, fr.p(-pl / 2, y1, d), fr.p(pl / 2, y1, d), fr.p(-pl / 2, y0, d), fr.p(pl / 2, y0, d), fr.d(0, 0, 1));
+    quad(m, fr.p(pl / 2, y1, -d), fr.p(-pl / 2, y1, -d), fr.p(pl / 2, y0, -d), fr.p(-pl / 2, y0, -d), fr.d(0, 0, -1));
+  }
 }
 
 /** Semáforo de largada de karting: poste y caja amarillos con 5 luces rojas. */
@@ -601,6 +667,16 @@ function buildPoint(b: Bins, ctx: DecoContext, it: PointItem) {
     case "kartlight":
       kartLight(b, fr);
       break;
+    case "gantrylight":
+      gantryLight(b, fr, Math.max(2, Math.min(20, it.size ?? 7)));
+      break;
+    case "arch": {
+      // por defecto queda cruzado sobre el camino: se pasa por abajo en el sentido de la pista
+      const t = ctx.nearestTrack(x, z).dir;
+      const afr = it.yaw == null ? new Frame(fr.o, [-t[1], t[0]]) : fr;
+      inflatableArch(b, afr, Math.max(3, Math.min(30, it.size ?? 10)), b.color(it.color ?? "#1e88e5", "white"), b.ad(it.ad));
+      break;
+    }
     case "tent":
       tent(b, fr, it.seed);
       break;
@@ -626,7 +702,7 @@ function buildPoint(b: Bins, ctx: DecoContext, it: PointItem) {
       break;
     }
     case "tirestack": {
-      for (const px of [-1.15, 0, 1.15]) prism(b.get("tires"), fr, px, 0, -0.3, 1.0, 0.55, 10, 2);
+      [-1.15, 0, 1.15].forEach((px, k) => prism(b.get(k % 2 ? "tirepaint2" : "tirepaint1"), fr, px, 0, -0.3, 1.0, 0.55, 10, 2));
       box(b.collision, fr, -1.75, -0.6, -0.6, 1.75, 1.4, 0.6);
       break;
     }

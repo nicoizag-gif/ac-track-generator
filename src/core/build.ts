@@ -21,7 +21,7 @@ import { pointInPolygon, SegmentIndex } from "./spatial";
 import { MeshBuilder } from "./mesh";
 import { PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type ZoneType } from "./deco";
 import { buildDecoration } from "./objects";
-import type { Rgba } from "./textures";
+import { KERB_DEFAULT, TIRE_DEFAULT, kerbTexture, tiresTexture, type Rgba } from "./textures";
 
 export interface BuildParams {
   roadWidth: number; // m
@@ -36,6 +36,8 @@ export interface BuildParams {
   gridSlots: number;
   reverse: boolean;
   startNear: LatLng | null; // null = automático (mejor recta)
+  kerbColors?: [string, string]; // colores del piano (#rrggbb)
+  tireColors?: [string, string]; // colores de las cubiertas pintadas
 }
 
 export const DEFAULT_PARAMS: BuildParams = {
@@ -174,10 +176,23 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     }
   }
 
+  // línea blanca de borde: la "goma de líneas" la saca por tramos y por lado
+  const lineSide = [new Uint8Array(n).fill(1), new Uint8Array(n).fill(1)];
+  for (const it of deco.filter((d): d is LinearItem => d.kind === "linear" && d.type === "noline")) {
+    const i0 = Math.round(it.f0 * n) % n, i1 = Math.round(it.f1 * n) % n;
+    const count = (i1 - i0 + n) % n;
+    for (let k = 0; k <= count; k++) {
+      const i = (i0 + k) % n;
+      if (it.side >= 0) lineSide[0][i] = 0;
+      if (it.side <= 0) lineSide[1][i] = 0;
+    }
+  }
+
   // 4) Mallas de la pista
   const road = new MeshBuilder();
   const kerbs = new MeshBuilder();
   const edges = new MeshBuilder();
+  const edgesPlain = new MeshBuilder(); // banquina sin línea blanca
   const cum: number[] = [0];
   for (let i = 1; i <= n; i++) cum.push(cum[i - 1] + Math.hypot(pts[i % n][0] - pts[i - 1][0], pts[i % n][1] - pts[i - 1][1]));
   const vRoad = (i: number) => cum[i] / 6; // textura de asfalto: 6 m x 6 m
@@ -194,12 +209,14 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
       const inner = side === 0 ? lRoad : rRoad;
       const outer = side === 0 ? lEdge : rEdge;
       const isKerb = kerbSide[side][i] && kerbSide[side][j];
-      const mb = isKerb ? kerbs : edges;
-      const vv = (k: number) => (isKerb ? cum[k] / 3 : cum[k] / 12);
+      const plain = !isKerb && !(lineSide[side][i] && lineSide[side][j]);
+      const mb = isKerb ? kerbs : plain ? edgesPlain : edges;
+      const vv = (k: number) => (isKerb ? cum[k] / 3 : plain ? cum[k] / 6 : cum[k] / 12);
+      const u1 = plain ? p.stripWidth / 6 : 1; // asfalto liso: misma escala que la pista
       const a2 = mb.v(inner[i][0], hs[i], inner[i][1], 0, vv(ii));
-      const b2 = mb.v(outer[i][0], hs[i], outer[i][1], 1, vv(ii));
+      const b2 = mb.v(outer[i][0], hs[i], outer[i][1], u1, vv(ii));
       const c2 = mb.v(inner[j][0], hs[j], inner[j][1], 0, vv(jj));
-      const d2 = mb.v(outer[j][0], hs[j], outer[j][1], 1, vv(jj));
+      const d2 = mb.v(outer[j][0], hs[j], outer[j][1], u1, vv(jj));
       mb.quad(a2, b2, c2, d2);
     }
   }
@@ -443,6 +460,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   const meshes: Kn5MeshData[] = [];
   meshes.push(road.toMesh("1ROAD_SUB0", "asphalt"));
   if (!edges.empty) meshes.push(edges.toMesh("1ROAD_SUB1", "edge"));
+  if (!edgesPlain.empty) meshes.push(edgesPlain.toMesh("1ROAD_SUB2", "asphalt"));
   if (!kerbs.empty) meshes.push(kerbs.toMesh("1KERB_SUB0", "kerb"));
   let ci = 0;
   for (const { mb, surf } of chunks.values()) {
@@ -475,7 +493,14 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   meshes.push(walls.toMesh("1WALL_SUB0", "grass", { renderable: false, castShadows: false }));
 
   // 6b) Decoración (objetos con y sin colisión)
-  const customTex: Record<string, Rgba> = {};
+  // colores elegidos por el usuario: reemplazan las texturas de piano y cubiertas
+  const kc = p.kerbColors ?? KERB_DEFAULT, tc = p.tireColors ?? TIRE_DEFAULT;
+  const customTex: Record<string, Rgba> = {
+    kerb: kerbTexture(kc[0], kc[1]),
+    tires: tiresTexture(tc[0], tc[1]),
+    tirepaint1: tiresTexture(tc[0], tc[0]),
+    tirepaint2: tiresTexture(tc[1], tc[1]),
+  };
   if (deco.length) {
     const dres = buildDecoration(
         {

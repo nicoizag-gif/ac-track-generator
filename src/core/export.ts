@@ -162,11 +162,13 @@ export function buildKn5(build: TrackBuild): Uint8Array {
   // sólo los materiales que se usan
   const used = new Set(build.meshes.map((m) => m.material));
   const defs = MATERIALS.filter((m) => used.has(m.name));
-  const textures: Kn5Texture[] = defs.map((m) => ({ name: `${m.name}.png`, data: toPng(m.tex()) }));
+  const own = build.customTex ?? {};
+  // piano / cubiertas con los colores elegidos reemplazan la textura de fábrica
+  const textures: Kn5Texture[] = defs.map((m) => ({ name: `${m.name}.png`, data: toPng(own[m.name] ?? m.tex()) }));
   const materials = defs.map((m) => material(m.name, `${m.name}.png`, m.specular, m.alpha, m.emissive));
   // publicidades propias
-  for (const [name, img] of Object.entries(build.customTex ?? {})) {
-    if (!used.has(name)) continue;
+  for (const [name, img] of Object.entries(own)) {
+    if (!used.has(name) || defs.some((d) => d.name === name)) continue;
     textures.push({ name: `${name}.png`, data: toPng(img) });
     materials.push(material(name, `${name}.png`, 0.1));
   }

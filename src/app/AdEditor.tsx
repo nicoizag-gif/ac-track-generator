@@ -16,9 +16,9 @@ function canvas(w: number, h: number) {
 }
 
 /** Arma la imagen (PNG data URL) a partir de un texto. */
-export function renderText(text: string, fg: string, bg: string, kind: "billboard" | "wall"): { img: string; aspect: number } {
+export function renderText(text: string, fg: string, bg: string, kind: "billboard" | "wall" | "arch"): { img: string; aspect: number } {
   const t = text.trim() || " ";
-  if (kind === "billboard") {
+  if (kind !== "wall") {
     const [c, g] = canvas(BB_W, BB_H);
     g.fillStyle = bg;
     g.fillRect(0, 0, BB_W, BB_H);
@@ -51,8 +51,8 @@ export function renderText(text: string, fg: string, bg: string, kind: "billboar
 }
 
 /** Ajusta una imagen subida al formato del cartel o del paredón. */
-function renderImage(img: HTMLImageElement, kind: "billboard" | "wall"): { img: string; aspect: number } {
-  if (kind === "billboard") {
+function renderImage(img: HTMLImageElement, kind: "billboard" | "wall" | "arch"): { img: string; aspect: number } {
+  if (kind !== "wall") {
     const [c, g] = canvas(BB_W, BB_H);
     g.fillStyle = "#ffffff";
     g.fillRect(0, 0, BB_W, BB_H);
@@ -72,7 +72,7 @@ function renderImage(img: HTMLImageElement, kind: "billboard" | "wall"): { img: 
   return { img: c.toDataURL("image/png"), aspect: (w + pad * 2) / H };
 }
 
-export function AdEditor({ spec, kind, onChange, trackSide = null }: { spec?: AdSpec; kind: "billboard" | "wall"; onChange: (s: AdSpec | undefined) => void; trackSide?: "a" | "b" | null }) {
+export function AdEditor({ spec, kind, onChange, trackSide = null }: { spec?: AdSpec; kind: "billboard" | "wall" | "arch"; onChange: (s: AdSpec | undefined) => void; trackSide?: "a" | "b" | null }) {
   const file = useRef<HTMLInputElement>(null);
   const [err, setErr] = useState("");
   const mode = spec?.mode ?? null;
@@ -101,7 +101,7 @@ export function AdEditor({ spec, kind, onChange, trackSide = null }: { spec?: Ad
 
   return (
     <div className="adeditor">
-      <b>{kind === "billboard" ? "Publicidad del cartel" : "Publicidad o texto en el paredón"}</b>
+      <b>{kind === "billboard" ? "Publicidad del cartel" : kind === "arch" ? "Logo del arco" : "Publicidad o texto en el paredón"}</b>
       <div className="btns">
         <button className={mode === "image" ? "on" : ""} onClick={() => file.current?.click()}>🖼 Subir imagen</button>
         <button className={mode === "text" ? "on" : ""} onClick={() => setText({})}>🔤 Escribir texto</button>
@@ -146,7 +146,9 @@ export function AdEditor({ spec, kind, onChange, trackSide = null }: { spec?: Ad
         );
       })()}
       <p className="hint">
-        {kind === "billboard"
+        {kind === "arch"
+          ? "El logo va arriba del arco, de los dos lados. Conviene una imagen apaisada (unas 3,5 veces más ancha que alta)."
+          : kind === "billboard"
           ? "La imagen se ajusta al cartel (7,8 × 2,3 m). Conviene que sea apaisada, unas 3,5 veces más ancha que alta."
           : spec?.img
             ? spec.repeat

@@ -1,8 +1,8 @@
 // Decoración del circuito: tipos y catálogo.
 import type { LatLng } from "./geo";
 
-export type LinearType = "guardrail" | "tirewall" | "concrete" | "fence" | "pitrow" | "standrow" | "pitlane" | "tirerow" | "tentrow" | "bleacherrow" | "motorhomerow" | "nokerb" | "addkerb";
-export type PointType = "bus" | "truck" | "toiletS" | "toiletM" | "toiletL" | "cone" | "motorhome" | "bleacher" | "kartlight" | "tent" | "tirestack" | "grandstand" | "pitbuilding" | "tree" | "trees" | "lighttower" | "billboard";
+export type LinearType = "guardrail" | "tirewall" | "concrete" | "fence" | "pitrow" | "standrow" | "pitlane" | "tirerow" | "tentrow" | "bleacherrow" | "motorhomerow" | "nokerb" | "addkerb" | "noline";
+export type PointType = "gantrylight" | "arch" | "bus" | "truck" | "toiletS" | "toiletM" | "toiletL" | "cone" | "motorhome" | "bleacher" | "kartlight" | "tent" | "tirestack" | "grandstand" | "pitbuilding" | "tree" | "trees" | "lighttower" | "billboard";
 export type ZoneType = "gravel" | "dirt" | "asphalt" | "forest";
 
 /** Objeto a lo largo de la pista, entre dos fracciones de vuelta (sentido de carrera). */
@@ -24,7 +24,9 @@ export interface PointItem {
   lng: number;
   yaw: number | null; // grados; null = mirando a la pista
   seed: number;
-  ad?: AdSpec; // carteles: imagen o texto propio
+  ad?: AdSpec; // carteles / arco: imagen o texto propio
+  color?: string; // arco inflable: color (#rrggbb)
+  size?: number; // arco: ancho libre (m) · semáforo de pórtico: largo del brazo (m)
 }
 
 /** Publicidad: imagen propia o texto. `img` es el PNG ya armado (data URL) que usa el generador. */
@@ -99,6 +101,8 @@ export const CATALOG: CatalogEntry[] = [
   { type: "pitrow", kind: "linear", section: "decorativo", label: "Fila de garajes (edificios)", icon: "🔧", color: "#f5f5f5", help: "Clic donde empieza la fila y clic donde termina. Se llena de garajes de 8 m mirando a la pista." },
   { type: "standrow", kind: "linear", section: "decorativo", label: "Fila de tribunas", icon: "🏟", color: "#5c6bc0", help: "Clic donde empieza la fila y clic donde termina. Se llena de tribunas de 15 m mirando a la pista." },
   { type: "kartlight", kind: "point", section: "decorativo", label: "Semáforo de karting", icon: "🚦", color: "#fdd835", help: "Clic al costado de la línea de largada. Mira solo hacia la pista." },
+  { type: "gantrylight", kind: "point", section: "decorativo", label: "Semáforo de pórtico", icon: "🚥", color: "#fbc02d", help: "Clic al costado de la pista, a la altura de la largada. El brazo sale solo hacia la pista y las luces cuelgan arriba del asfalto. Después podés cambiar el largo del brazo." },
+  { type: "arch", kind: "point", section: "decorativo", label: "Arco inflable", icon: "⛩", color: "#1e88e5", help: "Clic en el medio de la calle donde lo querés (por ejemplo la salida de boxes). Queda cruzado sobre el camino. Después le elegís el color, el ancho y le ponés un logo." },
   { type: "tent", kind: "point", section: "decorativo", label: "Carpa", icon: "⛺", color: "#e53935", help: "Clic donde la querés." },
   { type: "tentrow", kind: "linear", section: "decorativo", label: "Fila de carpas", icon: "🎪", color: "#ef5350", help: "Clic donde empieza la fila y clic donde termina. Carpas de 3,5 m de colores, mirando a la pista." },
   { type: "bleacher", kind: "point", section: "decorativo", label: "Tribuna de tablones", icon: "🪵", color: "#8d6e63", help: "Clic donde la querés. Gradas de caño y madera de 8 m, mirando a la pista." },
@@ -130,6 +134,7 @@ export const CATALOG: CatalogEntry[] = [
 ];
 
 CATALOG.push({ type: "addkerb", kind: "linear", section: "herramienta", label: "Pincel de pianos", icon: "🖌", color: "#ffeb3b", help: "Clic donde empieza y clic donde termina el tramo CON piano. Clic sobre el borde de un lado pinta ese lado; clic en el medio del asfalto pinta los dos." });
+CATALOG.push({ type: "noline", kind: "linear", section: "herramienta", label: "Goma de borrar líneas", icon: "🧼", color: "#e0e0e0", help: "Clic donde empieza y clic donde termina el tramo SIN línea blanca de borde. Clic sobre el borde de un lado borra ese lado; clic en el medio del asfalto borra los dos." });
 CATALOG.push({ type: "nokerb", kind: "linear", section: "herramienta", label: "Goma de borrar pianos", icon: "🧽", color: "#ff5252", help: "Clic donde empieza y clic donde termina el tramo SIN piano. Clic sobre el piano de un lado borra ese lado; clic en el medio del asfalto borra los dos." });
 
 export const catalog = (t: string) => CATALOG.find((c) => c.type === t)!;

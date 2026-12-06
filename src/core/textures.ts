@@ -87,15 +87,27 @@ export function edgeTexture(): Rgba {
   });
 }
 
-/** Piano rojo/blanco: v recorre 2 bloques a lo largo. */
-export function kerbTexture(): Rgba {
+/** "#rrggbb" → [r, g, b]; si no se entiende, devuelve `def`. */
+export function hexRgb(hex: string | undefined, def: [number, number, number]): [number, number, number] {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex ?? "");
+  if (!m) return def;
+  const v = parseInt(m[1], 16);
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+}
+
+export const KERB_DEFAULT: [string, string] = ["#c81e1c", "#e8e8e4"];
+export const TIRE_DEFAULT: [string, string] = ["#232325", "#232325"];
+
+/** Piano de dos colores (rojo/blanco por defecto): v recorre 2 bloques a lo largo. */
+export function kerbTexture(c1 = KERB_DEFAULT[0], c2 = KERB_DEFAULT[1]): Rgba {
   const S = 256;
   const r = rng(7);
+  const A = hexRgb(c1, [200, 30, 28]), B = hexRgb(c2, [232, 232, 228]);
   return make(S, (x, y) => {
-    const red = y < S / 2;
+    const C = y < S / 2 ? A : B;
     const n = (r() - 0.5) * 18;
     const shade = x > S * 0.85 ? -25 : 0; // borde exterior más oscuro
-    return red ? [200 + n + shade, 30 + n / 2, 28 + n / 2] : [232 + n + shade, 232 + n + shade, 228 + n + shade];
+    return [C[0] + n + shade, C[1] + n + shade, C[2] + n + shade];
   });
 }
 
@@ -178,16 +190,19 @@ export const solidTexture = (c: [number, number, number]) => () => noiseTex(64, 
 export const foliageTexture = () => noiseTex(256, 70, [52, 86, 40], [40, 60, 30], 30, [8, 32, 64]);
 export const barkTexture = () => noiseTex(64, 80, [92, 70, 50], [30, 24, 18], 20, [4, 16]);
 
-/** Muro de cubiertas: 2 cubiertas por tile (u horizontal), una fila de alto. */
-export const tiresTexture = () => {
+/** Muro de cubiertas: 2 cubiertas por tile (u horizontal), una de cada color, una fila de alto. */
+export const tiresTexture = (c1 = TIRE_DEFAULT[0], c2 = TIRE_DEFAULT[1]) => {
   const S = 128;
+  const A = hexRgb(c1, [34, 34, 36]), B = hexRgb(c2, [34, 34, 36]);
+  const r = rng(13);
   return make(S, (x, y) => {
+    const C = x < 64 ? A : B;
     const cx = (x % 64) - 32, cy = y - 64;
     const d = Math.hypot(cx, cy * 0.5);
-    if (y < 6 || y > S - 6) return [24, 24, 24];
-    const groove = Math.sin(y * 0.9) > 0.6 ? -8 : 0;
+    if (y < 6 || y > S - 6 || x % 64 < 2) return [C[0] * 0.55, C[1] * 0.55, C[2] * 0.55]; // junta entre cubiertas
     if (d < 10) return [12, 12, 12];
-    return [34 + groove, 34 + groove, 36 + groove];
+    const k = (Math.sin(y * 0.9) > 0.6 ? 0.85 : 1) * (0.92 + r() * 0.1); // dibujo y pintura gastada
+    return [C[0] * k, C[1] * k, C[2] * k];
   });
 };
 
