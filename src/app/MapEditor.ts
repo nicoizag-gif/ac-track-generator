@@ -1,4 +1,5 @@
 import L from "leaflet";
+import { fallbackTiles } from "./fallbackTiles";
 import "leaflet/dist/leaflet.css";
 import type { LatLng } from "../core/geo";
 import type { OsmWay } from "./services";
@@ -56,13 +57,16 @@ export class MapEditor {
   drawing = true;
 
   constructor(el: HTMLElement, private cb: EditorCallbacks) {
-    this.map = L.map(el, { zoomControl: true, doubleClickZoom: false }).setView([-34.69, -58.46], 15);
-    const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
-      maxZoom: 19,
+    this.map = L.map(el, { zoomControl: true, doubleClickZoom: false, maxZoom: 22 }).setView([-34.69, -58.46], 15);
+    // Si en una zona no hay foto a ese zoom, se agranda la del nivel anterior (no queda en blanco).
+    // blankTile=false: Esri devuelve error en vez de un cuadro "sin datos", así sabemos cuándo bajar de nivel.
+    const sat = fallbackTiles("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false", {
+      maxZoom: 22,
+      nativeMax: 19,
       attribution: "Imágenes © Esri, Maxar, Earthstar Geographics",
     });
-    const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" });
-    const topo = L.tileLayer("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", { maxZoom: 17, attribution: "© OpenTopoMap (CC-BY-SA)" });
+    const osm = fallbackTiles("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 22, nativeMax: 19, attribution: "© OpenStreetMap" });
+    const topo = fallbackTiles("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", { maxZoom: 22, nativeMax: 17, attribution: "© OpenTopoMap (CC-BY-SA)" });
     sat.addTo(this.map);
     L.control.layers({ Satélite: sat, Mapa: osm, Topográfico: topo }, {}, { position: "topright" }).addTo(this.map);
     L.control.scale({ imperial: false }).addTo(this.map);
