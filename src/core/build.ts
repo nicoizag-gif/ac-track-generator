@@ -32,6 +32,7 @@ export interface BuildParams {
   reliefPercent: number; // 100 = relieve real, 0 = plano
   kerbRadius: number; // radio por debajo del cual se ponen pianos, m
   kerbHeight?: number; // altura de los pianos, cm (0 = planos)
+  edgeAsphalt?: boolean; // asfalto afuera de la línea blanca (por defecto no: pasto)
   terrainMargin: number; // m alrededor del circuito
   terrainSpacing: number; // m entre puntos de la grilla del terreno
   blendDistance: number; // m de transición entre la pista y el terreno real
@@ -196,6 +197,8 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   const kerbs = new MeshBuilder();
   const edges = new MeshBuilder();
   const edgesPlain = new MeshBuilder(); // banquina sin línea blanca
+  const LINE_W = 0.25; // ancho de la línea blanca de borde, m
+  const outsideQuads: [V3, V3, V3, V3][] = []; // franja de afuera de la línea: pasto / superficie de la zona
   const cum: number[] = [0];
   for (let i = 1; i <= n; i++) cum.push(cum[i - 1] + Math.hypot(pts[i % n][0] - pts[i - 1][0], pts[i % n][1] - pts[i - 1][1]));
   const vRoad = (i: number) => cum[i] / 6; // textura de asfalto: 6 m x 6 m
@@ -228,6 +231,23 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
             kerbs.v(inner[k][0] + (outer[k][0] - inner[k][0]) * f, hs[k] + y * kh * full(k), inner[k][1] + (outer[k][1] - inner[k][1]) * f, f, vv(kk));
           kerbs.quad(P(i, ii, f0, y0), P(i, ii, f1, y1), P(j, jj, f0, y0), P(j, jj, f1, y1));
         }
+        continue;
+      }
+      if (!isKerb && !p.edgeAsphalt) {
+        // sólo la línea blanca (si hay) y de ahí para afuera pasto (o la superficie de la zona)
+        const fl = plain ? 0 : Math.min(1, LINE_W / p.stripWidth);
+        const mid = (k: number): V2 => [inner[k][0] + (outer[k][0] - inner[k][0]) * fl, inner[k][1] + (outer[k][1] - inner[k][1]) * fl];
+        const mi = mid(i), mj = mid(j);
+        if (fl > 0) {
+          const ul = 0.2; // sólo la parte blanca de la textura de borde
+          edges.quad(
+            edges.v(inner[i][0], hs[i], inner[i][1], 0, vv(ii)),
+            edges.v(mi[0], hs[i], mi[1], ul, vv(ii)),
+            edges.v(inner[j][0], hs[j], inner[j][1], 0, vv(jj)),
+            edges.v(mj[0], hs[j], mj[1], ul, vv(jj))
+          );
+        }
+        if (fl < 1) outsideQuads.push([[mi[0], hs[i], mi[1]], [outer[i][0], hs[i], outer[i][1]], [mj[0], hs[j], mj[1]], [outer[j][0], hs[j], outer[j][1]]]);
         continue;
       }
       const a2 = mb.v(inner[i][0], hs[i], inner[i][1], 0, vv(ii));
@@ -508,6 +528,17 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   if (!edges.empty) meshes.push(edges.toMesh("1ROAD_SUB1", "edge"));
   if (!edgesPlain.empty) meshes.push(edgesPlain.toMesh("1ROAD_SUB2", "asphalt"));
   if (!kerbs.empty) meshes.push(kerbs.toMesh("1KERB_SUB0", "kerb"));
+  // franja afuera de la línea blanca: misma superficie y textura que el terreno de al lado
+  const outside = new Map<string, MeshBuilder>();
+  for (const q of outsideQuads) {
+    const cx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, cz = (q[0][2] + q[1][2] + q[2][2] + q[3][2]) / 4;
+    const surf = zones.length || pits.length || paths.length ? zoneAt(cx, cz) : "grass";
+    let mb = outside.get(surf);
+    if (!mb) outside.set(surf, (mb = new MeshBuilder()));
+    const [a, b, c, d] = q.map((v) => mb!.v(v[0], v[1], v[2], v[0] / 8, v[2] / 8));
+    mb.quad(a, b, c, d);
+  }
+  for (const [surf, mb] of outside) meshes.push(mb.toMesh(`1${surf.toUpperCase()}_EDGE`, surf));
   let ci = 0;
   for (const { mb, surf } of chunks.values()) {
     mb.recomputeNormals();

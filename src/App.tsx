@@ -1103,6 +1103,9 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
             <input type="range" min={0} max={20} step={1} value={params.kerbHeight ?? 0} onChange={(e) => setParams({ ...params, kerbHeight: +e.target.value })} />
             <b>{(params.kerbHeight ?? 0) === 0 ? "planos" : `${params.kerbHeight} cm`}</b>
           </label>
+          <label className="check">
+            <input type="checkbox" checked={!!params.edgeAsphalt} onChange={(e) => setParams({ ...params, edgeAsphalt: e.target.checked })} /> Asfalto afuera de la línea blanca
+          </label>
           {colorPair("kerbColors", "Colores de pianos", KERB_DEFAULT)}
           {colorPair("tireColors", "Colores de gomas", TIRE_DEFAULT)}
           {num("terrainMargin", "Terreno alrededor", 60, 400, 10)}
