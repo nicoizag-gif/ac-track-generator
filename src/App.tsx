@@ -1098,6 +1098,11 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
           {num("elevationSmoothing", "Suavizado de altura", 5, 80, 1)}
           {num("reliefPercent", "Relieve", 0, 100, 5, "%")}
           {num("kerbRadius", "Pianos si radio <", 40, 400, 10)}
+          <label className="row">
+            <span>Altura de pianos</span>
+            <input type="range" min={0} max={20} step={1} value={params.kerbHeight ?? 0} onChange={(e) => setParams({ ...params, kerbHeight: +e.target.value })} />
+            <b>{(params.kerbHeight ?? 0) === 0 ? "planos" : `${params.kerbHeight} cm`}</b>
+          </label>
           {colorPair("kerbColors", "Colores de pianos", KERB_DEFAULT)}
           {colorPair("tireColors", "Colores de gomas", TIRE_DEFAULT)}
           {num("terrainMargin", "Terreno alrededor", 60, 400, 10)}

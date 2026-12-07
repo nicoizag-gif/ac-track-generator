@@ -31,6 +31,7 @@ export interface BuildParams {
   elevationSmoothing: number; // sigma del suavizado de altura, m
   reliefPercent: number; // 100 = relieve real, 0 = plano
   kerbRadius: number; // radio por debajo del cual se ponen pianos, m
+  kerbHeight?: number; // altura de los pianos, cm (0 = planos)
   terrainMargin: number; // m alrededor del circuito
   terrainSpacing: number; // m entre puntos de la grilla del terreno
   blendDistance: number; // m de transición entre la pista y el terreno real
@@ -215,6 +216,20 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
       const mb = isKerb ? kerbs : plain ? edgesPlain : edges;
       const vv = (k: number) => (isKerb ? cum[k] / 3 : plain ? cum[k] / 6 : cum[k] / 12);
       const u1 = plain ? p.stripWidth / 6 : 1; // asfalto liso: misma escala que la pista
+      const kh = (p.kerbHeight ?? 0) / 100;
+      if (isKerb && kh > 0) {
+        // piano elevado: sube desde el asfalto, queda alto y baja al pasto; en las puntas sube de a poco
+        const ks = kerbSide[side];
+        const full = (k: number) => (ks[(k - 1 + n) % n] && ks[k] && ks[(k + 1) % n] ? 1 : 0);
+        const prof: [number, number][] = [[0, 0], [0.22, 1], [0.78, 1], [1, 0]]; // [fracción del ancho, altura relativa]
+        for (let q = 0; q < prof.length - 1; q++) {
+          const [f0, y0] = prof[q], [f1, y1] = prof[q + 1];
+          const P = (k: number, kk: number, f: number, y: number) =>
+            kerbs.v(inner[k][0] + (outer[k][0] - inner[k][0]) * f, hs[k] + y * kh * full(k), inner[k][1] + (outer[k][1] - inner[k][1]) * f, f, vv(kk));
+          kerbs.quad(P(i, ii, f0, y0), P(i, ii, f1, y1), P(j, jj, f0, y0), P(j, jj, f1, y1));
+        }
+        continue;
+      }
       const a2 = mb.v(inner[i][0], hs[i], inner[i][1], 0, vv(ii));
       const b2 = mb.v(outer[i][0], hs[i], outer[i][1], u1, vv(ii));
       const c2 = mb.v(inner[j][0], hs[j], inner[j][1], 0, vv(jj));

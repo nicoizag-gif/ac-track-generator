@@ -17,7 +17,7 @@ const deco: any[] = [
   { id: "pr", kind: "path", type: "pitroad", pts: [m(40, -8), m(90, -30), m(220, -30), m(280, -10)], width: 12, lim0: 0.2, lim1: 0.8 },
   { id: "n", kind: "linear", type: "noline", f0: 0.03, f1: 0.08, side: 0, offset: 7 },
 ];
-const params = { ...DEFAULT_PARAMS, kerbRadius: 400, kerbColors: ["#1565c0", "#ffffff"], tireColors: ["#1e4fd8", "#f2f2f2"] } as any;
+const params = { ...DEFAULT_PARAMS, kerbRadius: 400, kerbHeight: 12, kerbColors: ["#1565c0", "#ffffff"], tireColors: ["#1e4fd8", "#f2f2f2"] } as any;
 const b = buildTrack(ctrl, new FunctionDem(() => 10), params, deco);
 const q = new URLSearchParams(location.search);
 const v = (k: string, d: number[]) => (q.get(k) ?? d.join(",")).split(",").map(Number);
@@ -51,6 +51,7 @@ const fm = b.meshes.filter((x) => x.material === (q.get("focus") ?? "yellow"));
 let cx = 0, cy = 0, cz = 0, k = 0;
 for (const me of fm) for (let i = 0; i < me.positions.length; i += 3) { cx += me.positions[i]; cy += me.positions[i + 1]; cz += me.positions[i + 2]; k++; }
 cx /= k; cy /= k; cz /= k;
+if (q.get("pick")) { const pm = fm[0].positions; const i = Math.floor(pm.length / 3 * +q.get("pick")!) * 3; cx = pm[i]; cy = pm[i + 1]; cz = pm[i + 2]; }
 const O = v("off", [10, 2, 10]);
 cam.position.set(cx + O[0], cy + O[1], cz + O[2]);
 cam.lookAt(cx, cy, cz);
