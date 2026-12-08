@@ -23,6 +23,7 @@ const deco: any[] = [
   { id: "ph", kind: "point", type: "pothole", ...onT(-30, 2), yaw: null, seed: 3, size: 1.4, depth: 12 },
   { id: "ph2", kind: "point", type: "pothole", ...onT(-33, -1), yaw: null, seed: 4, size: 0.7, depth: 8 },
   { id: "pa", kind: "zone", type: "patch", poly: [onT(-50, -3), onT(-40, -3.5), onT(-39, 2), onT(-49, 2.5)], grip: "b" },
+  { id: "bk", kind: "linear", type: "bank", f0: 0.15, f1: 0.4, side: 0, offset: 0, angle: 20 },
   { id: "cl", kind: "linear", type: "centerline", f0: 0.3, f1: 0.45, side: 0, offset: 0 },
   { id: "n", kind: "linear", type: "noline", f0: 0.03, f1: 0.08, side: 0, offset: 7 },
 ];

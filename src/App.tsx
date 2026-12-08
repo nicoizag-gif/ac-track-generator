@@ -530,6 +530,14 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
     let f0 = pending.f, f1 = loc.f;
     if ((f1 - f0 + 1) % 1 > 0.5) [f0, f1] = [f1, f0]; // siempre el tramo corto
     const lat = (pending.lat + loc.lat) / 2;
+    if (c.type === "bank") {
+      const it: LinearItem = { id: uid(), kind: "linear", type: "bank", f0, f1, side: 0, offset: 0, angle: 8 };
+      setDeco((d) => [...d, it]);
+      setSelDeco(it.id);
+      setPending(null);
+      setStatus("✔ Tramo con peralte (8°, automático). Ajustalo a la izquierda y generá de nuevo para verlo.");
+      return;
+    }
     if (c.type === "nokerb" || c.type === "addkerb" || c.type === "noline" || c.type === "centerline") {
       const both = Math.abs(lat) < params.roadWidth / 4;
       const it: LinearItem = { id: uid(), kind: "linear", type: c.type, f0, f1, side: both ? 0 : lat >= 0 ? 1 : -1, offset: edgeDist - params.stripWidth / 2 };
@@ -843,6 +851,24 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
         {sd && (
           <div className="selbox">
             <b>Seleccionado: {catalog(sd.type).icon} {catalog(sd.type).label}</b>
+            {sd.kind === "linear" && sd.type === "bank" && (
+              <>
+                <label className="row">
+                  <span>Peralte</span>
+                  <input type="range" min={0} max={35} step={0.5} value={sd.angle ?? 8} onChange={(e) => updDeco(sd.id, { angle: +e.target.value })} />
+                  <b>{sd.angle ?? 8}°</b>
+                </label>
+                <div className="btns">
+                  <span>Sube:</span>
+                  {([[0, "Automático (afuera)"], [1, "Lado izquierdo"], [-1, "Lado derecho"]] as const).map(([v, l]) => (
+                    <button key={v} className={sd.side === v ? "on" : ""} onClick={() => updDeco(sd.id, { side: v })}>{l}</button>
+                  ))}
+                </div>
+                <p className="hint">
+                  Izquierda y derecha según el sentido de carrera. "Automático" levanta el lado de afuera de la curva, como en los óvalos. Entra y sale de a poco (unos 20 m). Como referencia: 3–5° es suave, 10–12° se nota mucho, más de 20° es de óvalo.
+                </p>
+              </>
+            )}
             {sd.kind === "linear" && sd.type === "centerline" && (
               <div className="btns">
                 <span>Línea:</span>
@@ -924,7 +950,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
                 <b>{sd.spacing ?? 8} m</b>
               </label>
             )}
-            {sd.kind === "linear" && sd.type !== "nokerb" && sd.type !== "addkerb" && sd.type !== "noline" && sd.type !== "centerline" && (
+            {sd.kind === "linear" && sd.type !== "nokerb" && sd.type !== "addkerb" && sd.type !== "noline" && sd.type !== "centerline" && sd.type !== "bank" && (
               <>
                 <label className="row">
                   <span>Distancia al centro</span>

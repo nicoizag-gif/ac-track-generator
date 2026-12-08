@@ -193,6 +193,39 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     }
   }
 
+  // Peralte: inclinación de la pista por tramos (tangente del ángulo; + = lado izquierdo más alto)
+  const bk = new Float64Array(n);
+  const Lv = tans.map((t) => leftOf(t));
+  for (const it of deco.filter((d): d is LinearItem => d.kind === "linear" && d.type === "bank")) {
+    const i0 = Math.round(it.f0 * n) % n, i1 = Math.round(it.f1 * n) % n;
+    const count = (i1 - i0 + n) % n;
+    if (count < 2) continue;
+    let sign = it.side;
+    if (sign === 0) {
+      // automático: hacia dónde dobla el tramo → se levanta el lado de afuera
+      let turn = 0;
+      for (let k = 0; k < count; k++) {
+        const a = (i0 + k) % n, b = (a + 3) % n;
+        turn += (pts[b][0] - pts[a][0]) * Lv[a][0] + (pts[b][1] - pts[a][1]) * Lv[a][1];
+      }
+      sign = turn > 0 ? -1 : 1; // dobla a la izquierda → sube la derecha
+    }
+    const tanA = Math.tan((Math.max(0, Math.min(45, it.angle ?? 8)) * Math.PI) / 180) * sign;
+    const ramp = Math.max(1, Math.min(Math.round(20 / SPACING), Math.floor(count / 3))); // entra y sale en ~20 m
+    for (let k = 0; k <= count; k++) {
+      const e = Math.min(k, count - k) / ramp;
+      const f = e >= 1 ? 1 : e * e * (3 - 2 * e);
+      bk[(i0 + k) % n] = tanA * f;
+    }
+  }
+  /** altura de la pista en (x, z) cerca del punto i, con el peralte (lateral limitado al borde) */
+  const bankOff = (i: number, x: number, z: number) => {
+    if (!bk[i]) return 0;
+    const lat = (x - pts[i][0]) * Lv[i][0] + (z - pts[i][1]) * Lv[i][1];
+    return Math.max(-edge, Math.min(edge, lat)) * bk[i];
+  };
+  const bh = (i: number, x: number, z: number) => hs[i] + bankOff(i, x, z);
+
   // Pozos: hundimientos reales en el asfalto
   const holes = deco
     .filter((d): d is PointItem => d.kind === "point" && d.type === "pothole")
@@ -239,7 +272,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
         const L = [lRoad[i][0] + (lRoad[j][0] - lRoad[i][0]) * t0, lRoad[i][1] + (lRoad[j][1] - lRoad[i][1]) * t0];
         const Rr = [rRoad[i][0] + (rRoad[j][0] - rRoad[i][0]) * t0, rRoad[i][1] + (rRoad[j][1] - rRoad[i][1]) * t0];
         const x = L[0] + (Rr[0] - L[0]) * s0, z = L[1] + (Rr[1] - L[1]) * s0;
-        return { x, z, y: hs[i] + (hs[j] - hs[i]) * t0 + holeDy(x, z), u: 2 * s0, v: vRoad(ii) + (vRoad(jj) - vRoad(ii)) * t0 };
+        return { x, z, y: bh(i, x, z) * (1 - t0) + bh(j, x, z) * t0 + holeDy(x, z), u: 2 * s0, v: vRoad(ii) + (vRoad(jj) - vRoad(ii)) * t0 };
       };
       const vert = (mb: MeshBuilder, tag: string, si: number, ti: number) => {
         const k = `${tag}${si},${ti}`;
@@ -258,10 +291,10 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
           mb.quad(vert(mb, tag, si, ti), vert(mb, tag, si + 1, ti), vert(mb, tag, si, ti + 1), vert(mb, tag, si + 1, ti + 1));
         }
     } else {
-      const a = road.v(lRoad[i][0], hs[i], lRoad[i][1], 0, vRoad(ii));
-      const b = road.v(rRoad[i][0], hs[i], rRoad[i][1], 2, vRoad(ii));
-      const c = road.v(lRoad[j][0], hs[j], lRoad[j][1], 0, vRoad(jj));
-      const d = road.v(rRoad[j][0], hs[j], rRoad[j][1], 2, vRoad(jj));
+      const a = road.v(lRoad[i][0], bh(i, ...lRoad[i]), lRoad[i][1], 0, vRoad(ii));
+      const b = road.v(rRoad[i][0], bh(i, ...rRoad[i]), rRoad[i][1], 2, vRoad(ii));
+      const c = road.v(lRoad[j][0], bh(j, ...lRoad[j]), lRoad[j][1], 0, vRoad(jj));
+      const d = road.v(rRoad[j][0], bh(j, ...rRoad[j]), rRoad[j][1], 2, vRoad(jj));
       road.quad(a, b, c, d);
     }
     // franjas laterales
@@ -282,7 +315,10 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
         for (let q = 0; q < prof.length - 1; q++) {
           const [f0, y0] = prof[q], [f1, y1] = prof[q + 1];
           const P = (k: number, kk: number, f: number, y: number) =>
-            kerbs.v(inner[k][0] + (outer[k][0] - inner[k][0]) * f, hs[k] + y * kh * full(k), inner[k][1] + (outer[k][1] - inner[k][1]) * f, f, vv(kk));
+            {
+              const X = inner[k][0] + (outer[k][0] - inner[k][0]) * f, Z = inner[k][1] + (outer[k][1] - inner[k][1]) * f;
+              return kerbs.v(X, bh(k, X, Z) + y * kh * full(k), Z, f, vv(kk));
+            }
           kerbs.quad(P(i, ii, f0, y0), P(i, ii, f1, y1), P(j, jj, f0, y0), P(j, jj, f1, y1));
         }
         continue;
@@ -295,19 +331,19 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
         if (fl > 0) {
           const ul = 0.2; // sólo la parte blanca de la textura de borde
           edges.quad(
-            edges.v(inner[i][0], hs[i], inner[i][1], 0, vv(ii)),
-            edges.v(mi[0], hs[i], mi[1], ul, vv(ii)),
-            edges.v(inner[j][0], hs[j], inner[j][1], 0, vv(jj)),
-            edges.v(mj[0], hs[j], mj[1], ul, vv(jj))
+            edges.v(inner[i][0], bh(i, ...inner[i]), inner[i][1], 0, vv(ii)),
+            edges.v(mi[0], bh(i, ...mi), mi[1], ul, vv(ii)),
+            edges.v(inner[j][0], bh(j, ...inner[j]), inner[j][1], 0, vv(jj)),
+            edges.v(mj[0], bh(j, ...mj), mj[1], ul, vv(jj))
           );
         }
-        if (fl < 1) outsideQuads.push([[mi[0], hs[i], mi[1]], [outer[i][0], hs[i], outer[i][1]], [mj[0], hs[j], mj[1]], [outer[j][0], hs[j], outer[j][1]]]);
+        if (fl < 1) outsideQuads.push([[mi[0], bh(i, ...mi), mi[1]], [outer[i][0], bh(i, ...outer[i]), outer[i][1]], [mj[0], bh(j, ...mj), mj[1]], [outer[j][0], bh(j, ...outer[j]), outer[j][1]]]);
         continue;
       }
-      const a2 = mb.v(inner[i][0], hs[i], inner[i][1], 0, vv(ii));
-      const b2 = mb.v(outer[i][0], hs[i], outer[i][1], u1, vv(ii));
-      const c2 = mb.v(inner[j][0], hs[j], inner[j][1], 0, vv(jj));
-      const d2 = mb.v(outer[j][0], hs[j], outer[j][1], u1, vv(jj));
+      const a2 = mb.v(inner[i][0], bh(i, ...inner[i]), inner[i][1], 0, vv(ii));
+      const b2 = mb.v(outer[i][0], bh(i, ...outer[i]), outer[i][1], u1, vv(ii));
+      const c2 = mb.v(inner[j][0], bh(j, ...inner[j]), inner[j][1], 0, vv(jj));
+      const d2 = mb.v(outer[j][0], bh(j, ...outer[j]), outer[j][1], u1, vv(jj));
       mb.quad(a2, b2, c2, d2);
     }
   }
@@ -363,8 +399,10 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     return null;
   };
 
-  const terrainH = (x: number, z: number, near?: { d: number; h: number }) => {
-    const q = near ?? index.nearest(x, z, QR);
+  const terrainH = (x: number, z: number, near?: { d: number; h: number; i?: number }) => {
+    const q0 = near ?? index.nearest(x, z, QR);
+    // con peralte, la banquina arranca a la altura del borde inclinado
+    const q = isFinite(q0.d) && q0.i !== undefined && q0.i >= 0 ? { ...q0, h: q0.h + bankOff(q0.i, x, z) } : q0;
     if (pits.length && isFinite(q.d) && pitAt(x, z) >= 0) return q.h - 0.01 * Math.max(0, q.d - edge - 3);
     if (paths.length) {
       const ph = pathH(x, z);
@@ -395,8 +433,8 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     occupied.add(occKey(x, z));
   };
   for (let i = 0; i < n; i++) {
-    addPt(lEdge[i][0], lEdge[i][1], hs[i], true);
-    addPt(rEdge[i][0], rEdge[i][1], hs[i], true);
+    addPt(lEdge[i][0], lEdge[i][1], bh(i, ...lEdge[i]), true);
+    addPt(rEdge[i][0], rEdge[i][1], bh(i, ...rEdge[i]), true);
   }
   for (const it of deco.filter((d): d is PathItem => d.kind === "path" && d.pts.length >= 2)) {
     // suavizado de esquinas (Chaikin) y remuestreo cada 2 m
@@ -608,7 +646,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     const poly = it.poly.map((q) => proj.toXZ(q));
     const roadY = (x: number, z: number) => {
       const q = index.nearest(x, z, edge + 10);
-      return q.d < half + 0.02 ? q.h + holeDy(x, z) : null;
+      return q.d < half + 0.02 ? q.h + (q.i >= 0 ? bankOff(q.i, x, z) : 0) + holeDy(x, z) : null;
     };
     /** el parche no sale del asfalto: lo que queda afuera se corre hasta el borde */
     const clampToRoad = (x: number, z: number): V2 => {
@@ -762,11 +800,10 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   {
     const i = si;
     const j = (si + 1) % n; // ~2 m de largo
-    const y0 = hs[i] + 0.02, y1 = hs[j] + 0.02;
-    const a = startLine.v(lRoad[i][0], y0, lRoad[i][1], 0, 0);
-    const b = startLine.v(rRoad[i][0], y0, rRoad[i][1], 1, 0);
-    const c = startLine.v(lRoad[j][0], y1, lRoad[j][1], 0, 1);
-    const d = startLine.v(rRoad[j][0], y1, rRoad[j][1], 1, 1);
+    const a = startLine.v(lRoad[i][0], bh(i, ...lRoad[i]) + 0.02, lRoad[i][1], 0, 0);
+    const b = startLine.v(rRoad[i][0], bh(i, ...rRoad[i]) + 0.02, rRoad[i][1], 1, 0);
+    const c = startLine.v(lRoad[j][0], bh(j, ...lRoad[j]) + 0.02, lRoad[j][1], 0, 1);
+    const d = startLine.v(rRoad[j][0], bh(j, ...rRoad[j]) + 0.02, rRoad[j][1], 1, 1);
     startLine.quad(a, b, c, d);
   }
   meshes.push(startLine.toMesh("START_LINE", "startline", { castShadows: false }));
@@ -776,7 +813,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   const at = (i: number, lateral: number, lift: number): [number, number, number] => {
     const k = ((i % n) + n) % n;
     const l = leftOf(tans[k]);
-    return [pts[k][0] + l[0] * lateral, hs[k] + lift, pts[k][1] + l[1] * lateral];
+    return [pts[k][0] + l[0] * lateral, hs[k] + lateral * bk[k] + lift, pts[k][1] + l[1] * lateral];
   };
   const back = (m: number) => si - Math.round(m / SPACING);
   for (let g = 0; g < p.gridSlots; g++) {
@@ -787,7 +824,10 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     if (p.gridBoxes !== false) {
       // cajón: línea de adelante y dos rayitas hacia atrás (como en los autódromos)
       const t = tans[k], l = leftOf(t);
-      const P = (fw: number, lt: number): V3 => [pts[k][0] + t[0] * fw + l[0] * (lat + lt), hs[k] + 0.025, pts[k][1] + t[1] * fw + l[1] * (lat + lt)];
+      const P = (fw: number, lt: number): V3 => {
+        const X = pts[k][0] + t[0] * fw + l[0] * (lat + lt), Z = pts[k][1] + t[1] * fw + l[1] * (lat + lt);
+        return [X, bh(k, X, Z) + 0.025, Z];
+      };
       const rect = (f0: number, f1: number, l0: number, l1: number) => {
         const ia = paint.v(...P(f1, l1), 0, 0, [0, 1, 0]), ib = paint.v(...P(f1, l0), 1, 0, [0, 1, 0]);
         const ic = paint.v(...P(f0, l1), 0, 1, [0, 1, 0]), id = paint.v(...P(f0, l0), 1, 1, [0, 1, 0]);
@@ -821,7 +861,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
       const tx = tans[k][0] + (tans[j][0] - tans[k][0]) * t, tz = tans[k][1] + (tans[j][1] - tans[k][1]) * t;
       const l = Math.hypot(tx, tz) || 1;
       const X = x - (tz / l) * lat, Z = z + (tx / l) * lat;
-      return [X, hs[k] + (hs[j] - hs[k]) * t + holeDy(X, Z) + 0.02, Z];
+      return [X, bh(k, X, Z) * (1 - t) + bh(j, X, Z) * t + holeDy(X, Z) + 0.02, Z];
     };
     for (const r of runs)
       for (let q = 0; q < r.count; q++) {
