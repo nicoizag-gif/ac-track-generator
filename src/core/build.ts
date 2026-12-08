@@ -21,6 +21,7 @@ import { pointInPolygon, SegmentIndex } from "./spatial";
 import { MeshBuilder } from "./mesh";
 import { PIT_LIMIT_DEFAULT, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type PointItem, type ZoneItem, type ZoneType } from "./deco";
 import { buildDecoration } from "./objects";
+import { buildAiLine } from "./ailine";
 import { KERB_DEFAULT, TIRE_DEFAULT, kerbTexture, roughGrassTexture, tiresTexture, type Rgba } from "./textures";
 type V3 = [number, number, number];
 
@@ -35,6 +36,7 @@ export interface BuildParams {
   edgeAsphalt?: boolean; // asfalto afuera de la línea blanca (por defecto no: pasto)
   centerLine?: "none" | "solid" | "dashed"; // línea blanca del medio en toda la pista
   grassRough?: number; // pasto: 0 liso, 1 normal, 2 con pozos, 3 muy pozeado
+  rubber?: boolean; // goma en la trazada y marcas de frenada (por defecto sí)
   terrainMargin: number; // m alrededor del circuito
   terrainSpacing: number; // m entre puntos de la grilla del terreno
   blendDistance: number; // m de transición entre la pista y el terreno real
@@ -310,18 +312,29 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
       const vv = (k: number) => (isKerb ? cum[k] / 3 : plain ? cum[k] / 6 : cum[k] / 12);
       const u1 = plain ? p.stripWidth / 6 : 1; // asfalto liso: misma escala que la pista
       const kh = (p.kerbHeight ?? 0) / 100;
-      if (isKerb && kh > 0) {
-        // piano elevado: sube desde el asfalto, queda alto y baja al pasto; en las puntas sube de a poco
+      if (isKerb) {
+        // piano: 1 cm más alto que el asfalto (escaloncito en el borde) + la altura elegida en el medio,
+        // y baja al pasto del lado de afuera; en las puntas sube de a poco
+        const LIP = 0.01;
         const ks = kerbSide[side];
         const full = (k: number) => (ks[(k - 1 + n) % n] && ks[k] && ks[(k + 1) % n] ? 1 : 0);
-        const prof: [number, number][] = [[0, 0], [0.22, 1], [0.78, 1], [1, 0]]; // [fracción del ancho, altura relativa]
+        const prof: [number, number][] = kh > 0
+          ? [[0, 0], [0, LIP], [0.22, LIP + kh], [0.78, LIP + kh], [1, 0]]
+          : [[0, 0], [0, LIP], [0.85, LIP], [1, 0]]; // [fracción del ancho, altura en m]
         for (let q = 0; q < prof.length - 1; q++) {
           const [f0, y0] = prof[q], [f1, y1] = prof[q + 1];
           const P = (k: number, kk: number, f: number, y: number) =>
             {
               const X = inner[k][0] + (outer[k][0] - inner[k][0]) * f, Z = inner[k][1] + (outer[k][1] - inner[k][1]) * f;
-              return kerbs.v(X, bh(k, X, Z) + y * kh * full(k), Z, f, vv(kk));
-            }
+              return kerbs.v(X, bh(k, X, Z) + y * full(k), Z, f, vv(kk));
+            };
+          if (f0 === f1) {
+            // escalón vertical: mira hacia el asfalto
+            const A = P(i, ii, f0, y0), B = P(i, ii, f1, y1), C = P(j, jj, f0, y0), D = P(j, jj, f1, y1);
+            const nx = (inner[i][0] - outer[i][0]), nz = (inner[i][1] - outer[i][1]), nl = Math.hypot(nx, nz) || 1;
+            kerbs.quad(B, A, D, C, [nx / nl, 0, nz / nl]);
+            continue;
+          }
           kerbs.quad(P(i, ii, f0, y0), P(i, ii, f1, y1), P(j, jj, f0, y0), P(j, jj, f1, y1));
         }
         continue;
@@ -766,7 +779,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     tirepaint1: tiresTexture(tc[0], tc[0]),
     tirepaint2: tiresTexture(tc[1], tc[1]),
   };
-  if ((p.grassRough ?? 1) >= 2) customTex.grass = roughGrassTexture(p.grassRough!);
+  if ((p.grassRough ?? 2) >= 2) customTex.grass = roughGrassTexture(p.grassRough ?? 2);
   if (deco.length) {
     const dres = buildDecoration(
         {
@@ -882,6 +895,40 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
       }
   }
   if (!paint.empty) meshes.push(paint.toMesh("PAINT_LINES", "white", { castShadows: false }));
+
+  // Goma: franja oscura sobre la trazada de carrera, y frenadas antes de las curvas
+  if (p.rubber !== false) {
+    const ai = buildAiLine({ centerline: pts.map((q, i) => ({ x: q[0], y: hs[i], z: q[1] })), startIndex: si } as TrackBuild, { roadWidth: p.roadWidth, stripWidth: p.stripWidth });
+    const L = ai.points, V = ai.speed, nl = L.length;
+    const rub = new MeshBuilder(), skid = new MeshBuilder();
+    const W = 1.1; // media franja (las dos huellas de un auto)
+    const side = L.map((q, i) => {
+      const a = L[(i - 1 + nl) % nl], b = L[(i + 1) % nl];
+      const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1;
+      return [dz / l, -dx / l] as V2;
+    });
+    const y = (i: number, x: number, z: number) => bh(i, x, z) + holeDy(x, z) + 0.009;
+    let vv = 0;
+    for (let i = 0; i < nl; i++) {
+      const j = (i + 1) % nl;
+      const seg = Math.hypot(L[j].x - L[i].x, L[j].z - L[i].z);
+      const v0 = vv, v1 = vv + seg / 8; // la textura repite cada 8 m
+      vv = v1;
+      const corner = (k: number, sgn: number, mb: MeshBuilder, vtex: number) => {
+        const x = L[k].x + side[k][0] * W * sgn, z = L[k].z + side[k][1] * W * sgn;
+        return mb.v(x, y(k, x, z), z, sgn < 0 ? 0 : 1, vtex);
+      };
+      rub.quad(corner(i, -1, rub, v0), corner(i, 1, rub, v0), corner(j, -1, rub, v1), corner(j, 1, rub, v1), [0, 1, 0]);
+      // frenando fuerte (pierde velocidad rápido) → marcas
+      const dec = (V[i] * V[i] - V[j] * V[j]) / (2 * Math.max(0.1, seg));
+      if (dec > 4 && V[i] > 14) {
+        const sv0 = (v0 * 8) / 14, sv1 = (v1 * 8) / 14; // rayas de ~14 m
+        skid.quad(corner(i, -1, skid, sv0), corner(i, 1, skid, sv0), corner(j, -1, skid, sv1), corner(j, 1, skid, sv1), [0, 1, 0]);
+      }
+    }
+    meshes.push(rub.toMesh("RUBBER_LINE", "rubber", { castShadows: false, transparent: true }));
+    if (!skid.empty) meshes.push(skid.toMesh("SKID_MARKS", "skid", { castShadows: false, transparent: true }));
+  }
   // Boxes: en las calles de boxes (dibujadas o automáticas); si no hay, fila detrás de la grilla
   const lanes: { x: number; z: number; h: number; t: V2 }[][] = [];
   for (const pp of pits) {
@@ -934,7 +981,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
       triangles: meshes.reduce((s, m) => s + m.indices.length / 3, 0),
     },
     warnings,
-    grassRough: p.grassRough ?? 1,
+    grassRough: p.grassRough ?? 2,
     startIndex: si,
   };
 }

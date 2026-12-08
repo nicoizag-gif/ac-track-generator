@@ -1161,7 +1161,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
           </label>
           <label className="row">
             <span>Pasto</span>
-            <select value={params.grassRough ?? 1} onChange={(e) => setParams({ ...params, grassRough: +e.target.value })}>
+            <select value={params.grassRough ?? 2} onChange={(e) => setParams({ ...params, grassRough: +e.target.value })}>
               <option value={0}>Liso</option>
               <option value={1}>Normal (algo irregular)</option>
               <option value={2}>Con pozos chicos</option>
@@ -1175,6 +1175,9 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
               <option value="solid">Continua (toda la pista)</option>
               <option value="dashed">Punteada (toda la pista)</option>
             </select>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={params.rubber !== false} onChange={(e) => setParams({ ...params, rubber: e.target.checked })} /> Pista engomada (goma en la trazada y frenadas)
           </label>
           <label className="check">
             <input type="checkbox" checked={!!params.edgeAsphalt} onChange={(e) => setParams({ ...params, edgeAsphalt: e.target.checked })} /> Asfalto afuera de la línea blanca

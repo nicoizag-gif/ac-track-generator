@@ -196,16 +196,18 @@ export const GRASS_ROUGH: { sh: number; sl: number; vg: number }[] = [
   { sh: 0.045, sl: 0.3, vg: 0.3 },
   { sh: 0.08, sl: 0.25, vg: 0.5 },
 ];
-export function surfacesIni(grassRough = 1): string {
+export function surfacesIni(grassRough = 2): string {
   const g = GRASS_ROUGH[Math.max(0, Math.min(3, Math.round(grassRough)))];
   return SURFACES_INI.replace("{GRASS_SH}", String(g.sh)).replace("{GRASS_SL}", String(g.sl)).replace("{GRASS_VG}", String(g.vg));
 }
 
-function material(name: string, texture: string, specular: number, alpha = false, emissive: [number, number, number] = [0, 0, 0]): Kn5Material {
+function material(name: string, texture: string, specular: number, alpha = false, emissive: [number, number, number] = [0, 0, 0], blend = false): Kn5Material {
   return {
     name,
     shader: "ksPerPixel",
     alphaTested: alpha,
+    blendMode: blend ? 1 : 0, // 1 = mezcla por alpha (calcos)
+    depthMode: blend ? 1 : 0, // 1 = no escribe profundidad
     props: [
       { name: "ksAmbient", a: 0.4 },
       { name: "ksDiffuse", a: 0.4 },
@@ -225,7 +227,7 @@ export function buildKn5(build: TrackBuild): Uint8Array {
   const own = build.customTex ?? {};
   // piano / cubiertas con los colores elegidos reemplazan la textura de fábrica
   const textures: Kn5Texture[] = defs.map((m) => ({ name: `${m.name}.png`, data: toPng(own[m.name] ?? m.tex()) }));
-  const materials = defs.map((m) => material(m.name, `${m.name}.png`, m.specular, m.alpha, m.emissive));
+  const materials = defs.map((m) => material(m.name, `${m.name}.png`, m.specular, m.alpha, m.emissive, m.blend));
   // publicidades propias
   for (const [name, img] of Object.entries(own)) {
     if (!used.has(name) || defs.some((d) => d.name === name)) continue;

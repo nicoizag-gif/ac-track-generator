@@ -60,22 +60,91 @@ function make(size: number, fn: (x: number, y: number) => [number, number, numbe
   return { width: size, height: size, data };
 }
 
+let asphaltCache: Rgba | null = null;
+/** Asfalto gastado (repite cada ~6 m, 1 px ≈ 6 mm): piedritas, desgaste, grietas selladas y manchas. */
 export function asphaltTexture(): Rgba {
-  const S = 512;
-  const coarse = tileNoise(S, 11, [4, 16, 64]);
+  if (!asphaltCache) asphaltCache = makeAsphalt();
+  return { width: asphaltCache.width, height: asphaltCache.height, data: asphaltCache.data.slice() };
+}
+
+function makeAsphalt(): Rgba {
+  const S = 1024;
+  const wear = tileNoise(S, 11, [2, 4, 8]); // desgaste grande: más claro (lavado) o más oscuro
+  const mid = tileNoise(S, 12, [16, 32, 64]);
   const r = rng(5);
+  const img = make(S, (x, y) => {
+    const k = y * S + x;
+    const w = wear[k], m = mid[k];
+    let v = 74 + (w - 0.5) * 34 + (m - 0.5) * 16;
+    // piedritas del agregado: claras y oscuras
+    const g = r();
+    if (g < 0.04) v += 12 + r() * 18;
+    else if (g < 0.09) v -= 12 + r() * 10;
+    else v += (r() - 0.5) * 12;
+    return [v + 1, v, v - 2]; // apenas cálido, como el asfalto real
+  });
+  const d = img.data;
+  const put = (px: number, py: number, val: number, a: number) => {
+    const i = ((((py % S) + S) % S) * S + (((px % S) + S) % S)) * 4;
+    d[i] = d[i] * (1 - a) + val * a; d[i + 1] = d[i + 1] * (1 - a) + val * a; d[i + 2] = d[i + 2] * (1 - a) + (val + 1) * a;
+  };
+  // grietas finas y grietas selladas con brea (más anchas y oscuras)
+  for (let c = 0; c < 16; c++) {
+    let x = r() * S, y = r() * S, ang = r() * Math.PI * 2;
+    const sealed = r() < 0.4, len = 60 + r() * 260;
+    for (let t = 0; t < len; t++) {
+      ang += (r() - 0.5) * 0.5;
+      x += Math.cos(ang); y += Math.sin(ang);
+      if (sealed) for (let o = -2; o <= 2; o++) put(Math.round(x - Math.sin(ang) * o), Math.round(y + Math.cos(ang) * o), 40, 0.45 - Math.abs(o) * 0.08);
+      else put(Math.round(x), Math.round(y), 42, 0.4);
+    }
+  }
+  // manchas de aceite / goma suelta
+  for (let c = 0; c < 9; c++) {
+    const cx = r() * S, cy = r() * S, rx = 15 + r() * 45, ry = rx * (0.4 + r() * 0.6);
+    for (let yy = -ry; yy <= ry; yy++)
+      for (let xx = -rx; xx <= rx; xx++) {
+        const e = Math.hypot(xx / rx, yy / ry);
+        if (e < 1) put(Math.round(cx + xx), Math.round(cy + yy), 35, 0.28 * (1 - e) * (0.7 + r() * 0.3));
+      }
+  }
+  return img;
+}
+
+/** Goma depositada en la trazada: dos huellas oscuras con vetas (u: de lado a lado de la franja, v: a lo largo). */
+export function rubberTexture(): Rgba {
+  const S = 256;
+  const streak = tileNoise(S, 41, [32, 64, 128]);
+  const r = rng(43);
   return make(S, (x, y) => {
-    const n = coarse[y * S + x];
-    const grain = (r() - 0.5) * 34;
-    const v = 62 + n * 30 + grain;
-    return [v, v, v + 2];
+    const u = x / S;
+    const track = Math.exp(-(((u - 0.27) / 0.13) ** 2)) + Math.exp(-(((u - 0.73) / 0.13) ** 2));
+    const base = Math.exp(-(((u - 0.5) / 0.42) ** 2)) * 0.35;
+    const sv = streak[(Math.floor(y / 16) * 16) * S + x]; // vetas a lo largo (cambian lento en v)
+    const a = Math.min(1, (track * 0.55 + base) * (0.6 + sv * 0.6) * (0.85 + r() * 0.15));
+    const v = 18 + r() * 8;
+    return [v, v, v + 1, Math.round(a * 255)];
+  });
+}
+
+/** Marcas de frenada: rayas negras finas y largas. */
+export function skidTexture(): Rgba {
+  const S = 256;
+  const r = rng(47);
+  const lines: { u: number; w: number; a: number; v0: number; v1: number }[] = [];
+  for (let k = 0; k < 14; k++) lines.push({ u: (k < 7 ? 0.27 : 0.73) + (r() - 0.5) * 0.14, w: 0.012 + r() * 0.02, a: 0.35 + r() * 0.4, v0: r() * 0.4, v1: 0.6 + r() * 0.4 });
+  return make(S, (x, y) => {
+    const u = x / S, v = y / S;
+    let a = 0;
+    for (const l of lines) if (v > l.v0 && v < l.v1) a = Math.max(a, l.a * Math.max(0, 1 - Math.abs(u - l.u) / l.w));
+    return [14, 14, 15, Math.round(a * 255)];
   });
 }
 
 /** Banquina pintada: u=0 junto al asfalto, línea blanca en el primer 20%. */
 export function edgeTexture(): Rgba {
-  const S = 512;
   const base = asphaltTexture();
+  const S = base.width;
   return make(S, (x, y) => {
     const i = (y * S + x) * 4;
     const u = x / S;
@@ -293,7 +362,7 @@ export const woodTexture = () => {
 /** Parche de asfalto: más nuevo y oscuro que la pista. */
 export function patchTexture(): Rgba {
   const base = asphaltTexture();
-  const S = 512;
+  const S = base.width;
   return make(S, (x, y) => {
     const i = (y * S + x) * 4;
     const k = 0.62;
@@ -311,7 +380,7 @@ export const tarTexture = () => {
 export function potholeTexture(): Rgba {
   const base = asphaltTexture();
   const r = rng(33);
-  const S = 512;
+  const S = base.width;
   return make(S, (x, y) => {
     const i = (y * S + x) * 4;
     const stone = r() < 0.06 ? 55 : 0;

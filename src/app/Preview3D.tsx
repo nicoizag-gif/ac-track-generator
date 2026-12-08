@@ -32,6 +32,7 @@ function textures() {
   return texCache;
 }
 const ALPHA = new Set(MATERIALS.filter((m) => m.alpha).map((m) => m.name));
+const BLEND = new Set(MATERIALS.filter((m) => m.blend).map((m) => m.name));
 const EMISSIVE = new Set(MATERIALS.filter((m) => m.emissive).map((m) => m.name));
 
 export function Preview3D({ build, handleRef }: { build: TrackBuild; handleRef: React.MutableRefObject<PreviewHandle | null> }) {
@@ -63,7 +64,8 @@ export function Preview3D({ build, handleRef }: { build: TrackBuild; handleRef: 
       g.setAttribute("uv", new THREE.BufferAttribute(m.uvs, 2));
       g.setIndex(new THREE.BufferAttribute(m.indices, 1));
       const alpha = ALPHA.has(m.material);
-      const mat = new THREE.MeshLambertMaterial({ map: tex[m.material], polygonOffset: m.material === "startline", polygonOffsetFactor: -2, alphaTest: alpha ? 0.5 : 0, side: alpha ? THREE.DoubleSide : THREE.FrontSide, emissive: EMISSIVE.has(m.material) ? 0xff2010 : 0x000000 });
+      const blend = BLEND.has(m.material);
+      const mat = new THREE.MeshLambertMaterial({ map: tex[m.material], transparent: blend, depthWrite: !blend, polygonOffset: m.material === "startline" || blend, polygonOffsetFactor: -2, alphaTest: alpha ? 0.5 : 0, side: alpha ? THREE.DoubleSide : THREE.FrontSide, emissive: EMISSIVE.has(m.material) ? 0xff2010 : 0x000000 });
       scene.add(new THREE.Mesh(g, mat));
     }
     // Marcadores de grilla

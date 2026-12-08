@@ -1,7 +1,7 @@
 // Registro único de materiales: lo usan el exportador kn5 y la vista 3D.
 import {
   asphaltTexture, barkTexture, billboardTexture, concreteTexture, dirtTexture, edgeTexture, fenceTexture, foliageTexture,
-  grassTexture, gravelTexture, patchTexture, potholeTexture, tarTexture, woodTexture, kerbTexture, metalTexture, solidTexture, startLineTexture, tiresTexture, type Rgba,
+  grassTexture, gravelTexture, patchTexture, potholeTexture, rubberTexture, skidTexture, tarTexture, woodTexture, kerbTexture, metalTexture, solidTexture, startLineTexture, tiresTexture, type Rgba,
 } from "./textures";
 
 export interface MaterialDef {
@@ -9,6 +9,7 @@ export interface MaterialDef {
   tex: () => Rgba;
   specular: number;
   alpha?: boolean; // transparencia por alpha-test (alambrado)
+  blend?: boolean; // transparencia suave (calcos sobre el asfalto: goma, frenadas)
   emissive?: [number, number, number]; // brillo propio (luces)
 }
 
@@ -16,6 +17,8 @@ export const MATERIALS: MaterialDef[] = [
   { name: "asphalt", tex: asphaltTexture, specular: 0.08 },
   { name: "edge", tex: edgeTexture, specular: 0.08 },
   { name: "patch", tex: patchTexture, specular: 0.1 },
+  { name: "rubber", tex: rubberTexture, specular: 0.15, blend: true },
+  { name: "skid", tex: skidTexture, specular: 0.15, blend: true },
   { name: "tar", tex: tarTexture, specular: 0.25 },
   { name: "pothole", tex: potholeTexture, specular: 0.05 },
   { name: "kerb", tex: kerbTexture, specular: 0.1 },

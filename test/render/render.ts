@@ -27,7 +27,7 @@ const deco: any[] = [
   { id: "cl", kind: "linear", type: "centerline", f0: 0.3, f1: 0.45, side: 0, offset: 0 },
   { id: "n", kind: "linear", type: "noline", f0: 0.03, f1: 0.08, side: 0, offset: 7 },
 ];
-const params = { ...DEFAULT_PARAMS, kerbRadius: 400, kerbHeight: 12, centerLine: "dashed", grassRough: 1, kerbColors: ["#1565c0", "#ffffff"], tireColors: ["#1e4fd8", "#f2f2f2"] } as any;
+const params = { ...DEFAULT_PARAMS, kerbRadius: 400, kerbHeight: 0, centerLine: "dashed", grassRough: 2, kerbColors: ["#1565c0", "#ffffff"], tireColors: ["#1e4fd8", "#f2f2f2"] } as any;
 const b = buildTrack(ctrl, new FunctionDem(() => 10), params, deco);
 const q = new URLSearchParams(location.search);
 const v = (k: string, d: number[]) => (q.get(k) ?? d.join(",")).split(",").map(Number);
@@ -51,7 +51,7 @@ for (const me of b.meshes) {
   g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(me.uvs), 2));
   g.setIndex(Array.from(me.indices));
   const def = MATERIALS.find((d) => d.name === me.material);
-  const mat = new THREE.MeshLambertMaterial({ map: tex[me.material], transparent: !!def?.alpha, alphaTest: def?.alpha ? 0.5 : 0, side: THREE.FrontSide });
+  const mat = new THREE.MeshLambertMaterial({ map: tex[me.material], depthWrite: !def?.blend, polygonOffset: !!def?.blend, polygonOffsetFactor: -2, transparent: !!def?.alpha || !!def?.blend, alphaTest: def?.alpha ? 0.5 : 0, side: THREE.FrontSide });
   if (def?.emissive) { mat.emissive = new THREE.Color(1, 0.15, 0.1); mat.emissiveMap = tex[me.material]; }
   scene.add(new THREE.Mesh(g, mat));
 }
