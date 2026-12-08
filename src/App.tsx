@@ -887,6 +887,23 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
             {sd.kind === "wall" && ["mhrow", "busrow", "truckrow"].includes(sd.type) && (
               <button onClick={() => updDeco(sd.id, { flip: !sd.flip })}>⇄ Dar vuelta los vehículos</button>
             )}
+            {sd.kind === "point" && sd.type === "marshal" && (
+              <div className="btns">
+                <span>Bandera:</span>
+                {([["#17a34a", "Verde"], ["#facc15", "Amarilla"], ["#2563eb", "Azul"], ["#dc2626", "Roja"], ["#f5f5f5", "Blanca"]] as const).map(([c, l]) => (
+                  <button key={c} className={(sd.color ?? "#17a34a") === c ? "on" : ""} onClick={() => updDeco(sd.id, { color: c })}>{l}</button>
+                ))}
+                <input type="color" title="Otro color" value={sd.color ?? "#17a34a"} onChange={(e) => updDeco(sd.id, { color: e.target.value })} />
+              </div>
+            )}
+            {sd.kind === "point" && sd.type === "tower" && (
+              <div className="btns">
+                <span>Tamaño:</span>
+                {([[1, "Chica (~9 m)"], [2, "Mediana (~13 m)"], [3, "Grande (~18 m)"]] as const).map(([v, l]) => (
+                  <button key={v} className={(sd.size ?? 2) === v ? "on" : ""} onClick={() => updDeco(sd.id, { size: v })}>{l}</button>
+                ))}
+              </div>
+            )}
             {sd.kind === "point" && sd.type === "pothole" && (
               <>
                 <label className="row">

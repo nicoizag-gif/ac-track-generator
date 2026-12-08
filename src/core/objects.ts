@@ -573,6 +573,75 @@ function tubeX(mb: MeshBuilder, fr: Frame, x0: number, x1: number, y: number, z:
   }
 }
 
+/** Banderillero: persona con chaleco reflectante, brazo derecho en alto con la bandera, mirando a la pista. */
+function marshal(b: Bins, fr: Frame, flagHex: string | undefined, k: number) {
+  const pants = b.get("dark"), skin = b.get(b.color("#c69a74", "orange"));
+  const shirt = b.get(b.color(k % 2 ? "#37474f" : "#1e3a5f", "dark"));
+  const vest = b.get(b.color("#c6f21c", "yellow")); // amarillo flúor
+  const refl = b.get(b.color("#d9dde0", "white")); // bandas reflectantes
+  const flag = b.get(b.color(flagHex ?? "#17a34a", "white"));
+  // piernas y zapatillas
+  for (const x of [-0.11, 0.11]) {
+    box(pants, fr, x - 0.075, 0, -0.08, x + 0.075, 0.86, 0.08);
+    box(b.get("dark"), fr, x - 0.08, 0, -0.06, x + 0.08, 0.07, 0.16);
+  }
+  // torso con chaleco (un poco más grande que la remera) y bandas reflectantes
+  box(shirt, fr, -0.2, 0.86, -0.11, 0.2, 1.46, 0.11);
+  box(vest, fr, -0.215, 0.9, -0.125, 0.215, 1.44, 0.125);
+  for (const y of [1.02, 1.2]) box(refl, fr, -0.218, y, -0.128, 0.218, y + 0.05, 0.128);
+  // cuello y cabeza con gorra
+  box(skin, fr, -0.05, 1.46, -0.05, 0.05, 1.53, 0.05);
+  box(skin, fr, -0.1, 1.53, -0.1, 0.1, 1.76, 0.11);
+  box(b.get(b.color("#f2f2f2", "white")), fr, -0.11, 1.74, -0.11, 0.11, 1.8, 0.12);
+  box(b.get(b.color("#f2f2f2", "white")), fr, -0.1, 1.74, 0.1, 0.1, 1.76, 0.22); // visera
+  // brazo izquierdo abajo
+  box(shirt, fr, -0.29, 0.95, -0.06, -0.2, 1.44, 0.06);
+  box(skin, fr, -0.285, 0.85, -0.05, -0.205, 0.95, 0.05);
+  // brazo derecho arriba, sosteniendo el mástil
+  box(shirt, fr, 0.2, 1.38, -0.06, 0.29, 1.98, 0.06);
+  box(skin, fr, 0.205, 1.98, -0.05, 0.285, 2.08, 0.05);
+  box(b.get("wood"), fr, 0.23, 1.85, -0.015, 0.26, 2.75, 0.015); // mástil
+  // bandera (de los dos lados), con una leve ondulación
+  const W = 0.75, H = 0.5, top = 2.72, segs = 4;
+  for (let q = 0; q < segs; q++) {
+    const x0 = 0.26 + (W * q) / segs, x1 = 0.26 + (W * (q + 1)) / segs;
+    const z0 = Math.sin(q * 1.3) * 0.05, z1 = Math.sin((q + 1) * 1.3) * 0.05;
+    quad(flag, fr.p(x0, top, z0 + 0.003), fr.p(x1, top, z1 + 0.003), fr.p(x0, top - H, z0 + 0.003), fr.p(x1, top - H, z1 + 0.003), fr.d(0, 0, 1));
+    quad(flag, fr.p(x1, top, z1 - 0.003), fr.p(x0, top, z0 - 0.003), fr.p(x1, top - H, z1 - 0.003), fr.p(x0, top - H, z0 - 0.003), fr.d(0, 0, -1));
+  }
+}
+
+/** Torre de control: cuerpo de hormigón con ventanas, cabina vidriada que mira a la pista y techo con alero. */
+function tower(b: Bins, fr: Frame, size: number) {
+  const s = Math.max(1, Math.min(3, Math.round(size)));
+  const w = [3, 4, 5.5][s - 1], H = [5, 9, 14][s - 1]; // ancho y altura del cuerpo
+  const hw = w / 2;
+  const C = b.get("white"), G = b.get("glass"), D = b.get("dark"), M = b.get("metal");
+  box(C, fr, -hw, -1, -hw, hw, H, hw, 3);
+  // ventanas por piso en las cuatro caras
+  for (let y = 2.4; y < H - 0.8; y += 3) {
+    quad(G, fr.p(-hw + 0.5, y + 1.1, hw + 0.02), fr.p(hw - 0.5, y + 1.1, hw + 0.02), fr.p(-hw + 0.5, y, hw + 0.02), fr.p(hw - 0.5, y, hw + 0.02), fr.d(0, 0, 1));
+    quad(G, fr.p(hw - 0.5, y + 1.1, -hw - 0.02), fr.p(-hw + 0.5, y + 1.1, -hw - 0.02), fr.p(hw - 0.5, y, -hw - 0.02), fr.p(-hw + 0.5, y, -hw - 0.02), fr.d(0, 0, -1));
+    quad(G, fr.p(hw + 0.02, y + 1.1, hw - 0.5), fr.p(hw + 0.02, y + 1.1, -hw + 0.5), fr.p(hw + 0.02, y, hw - 0.5), fr.p(hw + 0.02, y, -hw + 0.5), fr.d(1, 0, 0));
+    quad(G, fr.p(-hw - 0.02, y + 1.1, -hw + 0.5), fr.p(-hw - 0.02, y + 1.1, hw - 0.5), fr.p(-hw - 0.02, y, -hw + 0.5), fr.p(-hw - 0.02, y, hw - 0.5), fr.d(-1, 0, 0));
+  }
+  // puerta del lado de atrás
+  quad(D, fr.p(0.5, 2.2, -hw - 0.02), fr.p(-0.5, 2.2, -hw - 0.02), fr.p(0.5, 0, -hw - 0.02), fr.p(-0.5, 0, -hw - 0.02), fr.d(0, 0, -1));
+  // cabina: más ancha que el cuerpo, vidriada, con parantes
+  const cw = hw + 0.8, ch = 2.8;
+  box(C, fr, -cw, H, -cw, cw, H + 0.35, cw); // losa
+  box(G, fr, -cw + 0.05, H + 0.35, -cw + 0.05, cw - 0.05, H + 0.35 + ch, cw - 0.05);
+  box(C, fr, -cw, H + 0.35, -cw, cw, H + 1.15, cw); // antepecho
+  for (const x of [-cw, cw]) for (const z of [-cw, cw]) box(M, fr, x - 0.08, H + 1.15, z - 0.08, x + 0.08, H + 0.35 + ch, z + 0.08);
+  for (const x of [-cw / 3, cw / 3]) box(M, fr, x - 0.05, H + 1.15, cw - 0.08, x + 0.05, H + 0.35 + ch, cw + 0.02);
+  // techo con alero y antena
+  box(C, fr, -cw - 0.6, H + 0.35 + ch, -cw - 0.6, cw + 0.6, H + 0.7 + ch, cw + 0.6);
+  box(M, fr, cw - 0.4, H + 0.7 + ch, -0.04, cw - 0.32, H + 3.2 + ch, 0.04);
+  // cartel arriba de la cabina mirando a la pista
+  box(b.get("red"), fr, -cw + 0.4, H + 0.7 + ch, cw - 0.3, cw - 0.4, H + 1.5 + ch, cw - 0.15);
+  box(b.collision, fr, -hw, -1, -hw, hw, H + 1.2, hw);
+}
+
 /** Semáforo de pórtico (como el de los kartódromos): dos postes, brazo reticulado y caja con 6 luces. */
 function gantryLight(b: Bins, fr: Frame, arm: number) {
   const Y = b.get("yellow");
@@ -670,6 +739,12 @@ function buildPoint(b: Bins, ctx: DecoContext, it: PointItem) {
       break;
     case "gantrylight":
       gantryLight(b, fr, Math.max(2, Math.min(20, it.size ?? 7)));
+      break;
+    case "marshal":
+      marshal(b, fr, it.color, it.seed);
+      break;
+    case "tower":
+      tower(b, fr, it.size ?? 2);
       break;
     case "arch": {
       // por defecto queda cruzado sobre el camino: se pasa por abajo en el sentido de la pista
