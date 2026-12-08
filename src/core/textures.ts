@@ -242,3 +242,33 @@ export const woodTexture = () => {
     return [150 + grain + joint + g, 108 + grain * 0.8 + joint + g, 70 + grain * 0.5 + joint + g];
   });
 };
+
+/** Parche de asfalto: más nuevo y oscuro que la pista. */
+export function patchTexture(): Rgba {
+  const base = asphaltTexture();
+  const S = 512;
+  return make(S, (x, y) => {
+    const i = (y * S + x) * 4;
+    const k = 0.62;
+    return [base.data[i] * k + 4, base.data[i + 1] * k + 4, base.data[i + 2] * k + 5];
+  });
+}
+
+/** Junta de brea alrededor del parche. */
+export const tarTexture = () => {
+  const r = rng(21);
+  return make(64, () => { const v = 14 + r() * 10; return [v, v, v + 1]; });
+};
+
+/** Fondo del pozo: asfalto roto, más oscuro y con piedritas. */
+export function potholeTexture(): Rgba {
+  const base = asphaltTexture();
+  const r = rng(33);
+  const S = 512;
+  return make(S, (x, y) => {
+    const i = (y * S + x) * 4;
+    const stone = r() < 0.06 ? 55 : 0;
+    const k = 0.55;
+    return [base.data[i] * k + stone, base.data[i + 1] * k + stone * 0.95, base.data[i + 2] * k + stone * 0.9];
+  });
+}

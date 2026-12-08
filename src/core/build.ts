@@ -19,7 +19,7 @@ import {
 } from "./path";
 import { pointInPolygon, SegmentIndex } from "./spatial";
 import { MeshBuilder } from "./mesh";
-import { PIT_LIMIT_DEFAULT, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type ZoneType } from "./deco";
+import { PIT_LIMIT_DEFAULT, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type PointItem, type ZoneItem, type ZoneType } from "./deco";
 import { buildDecoration } from "./objects";
 import { KERB_DEFAULT, TIRE_DEFAULT, kerbTexture, tiresTexture, type Rgba } from "./textures";
 type V3 = [number, number, number];
@@ -192,8 +192,30 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     }
   }
 
+  // Pozos: hundimientos reales en el asfalto
+  const holes = deco
+    .filter((d): d is PointItem => d.kind === "point" && d.type === "pothole")
+    .map((d) => {
+      const [x, z] = proj.toXZ(d);
+      return { x, z, r: Math.max(0.15, (d.size ?? 1) / 2), depth: Math.max(0.01, (d.depth ?? 8) / 100) };
+    });
+  /** cuánto baja el asfalto en (x, z) por los pozos (m, negativo) */
+  const holeDy = (x: number, z: number) => {
+    let dy = 0;
+    for (const h of holes) {
+      const r = Math.hypot(x - h.x, z - h.z);
+      if (r >= h.r) continue;
+      // fondo plano y bordes cortados (no un plato)
+      const t = Math.min(1, (h.r - r) / (h.r * 0.35));
+      dy = Math.min(dy, -h.depth * t * t * (3 - 2 * t));
+    }
+    return dy;
+  };
+  const inHole = (x: number, z: number) => holes.some((h) => Math.hypot(x - h.x, z - h.z) < h.r);
+
   // 4) Mallas de la pista
   const road = new MeshBuilder();
+  const holeMesh = new MeshBuilder(); // fondo de los pozos (también es pista para la física)
   const kerbs = new MeshBuilder();
   const edges = new MeshBuilder();
   const edgesPlain = new MeshBuilder(); // banquina sin línea blanca
@@ -205,11 +227,42 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
     const ii = i, jj = i + 1; // índices de longitud acumulada (para que la UV no salte al cerrar)
-    const a = road.v(lRoad[i][0], hs[i], lRoad[i][1], 0, vRoad(ii));
-    const b = road.v(rRoad[i][0], hs[i], rRoad[i][1], 2, vRoad(ii));
-    const c = road.v(lRoad[j][0], hs[j], lRoad[j][1], 0, vRoad(jj));
-    const d = road.v(rRoad[j][0], hs[j], rRoad[j][1], 2, vRoad(jj));
-    road.quad(a, b, c, d);
+    const segHoles = holes.some((h) => Math.hypot((pts[i][0] + pts[j][0]) / 2 - h.x, (pts[i][1] + pts[j][1]) / 2 - h.z) < h.r + half + SPACING);
+    if (segHoles) {
+      // tramo con pozo: se subdivide en una grilla de ~12 cm y se hunde
+      const segLen = Math.hypot(pts[j][0] - pts[i][0], pts[j][1] - pts[i][1]);
+      const NS = Math.ceil((2 * half) / 0.12), NT = Math.max(1, Math.ceil(segLen / 0.12));
+      const cache = new Map<string, number>();
+      const P = (si: number, ti: number) => {
+        const s0 = si / NS, t0 = ti / NT;
+        const L = [lRoad[i][0] + (lRoad[j][0] - lRoad[i][0]) * t0, lRoad[i][1] + (lRoad[j][1] - lRoad[i][1]) * t0];
+        const Rr = [rRoad[i][0] + (rRoad[j][0] - rRoad[i][0]) * t0, rRoad[i][1] + (rRoad[j][1] - rRoad[i][1]) * t0];
+        const x = L[0] + (Rr[0] - L[0]) * s0, z = L[1] + (Rr[1] - L[1]) * s0;
+        return { x, z, y: hs[i] + (hs[j] - hs[i]) * t0 + holeDy(x, z), u: 2 * s0, v: vRoad(ii) + (vRoad(jj) - vRoad(ii)) * t0 };
+      };
+      const vert = (mb: MeshBuilder, tag: string, si: number, ti: number) => {
+        const k = `${tag}${si},${ti}`;
+        let id = cache.get(k);
+        if (id === undefined) {
+          const q = P(si, ti);
+          cache.set(k, (id = mb.v(q.x, q.y, q.z, q.u, q.v)));
+        }
+        return id;
+      };
+      for (let ti = 0; ti < NT; ti++)
+        for (let si = 0; si < NS; si++) {
+          const c0 = P(si + 0.5, ti + 0.5);
+          const hole = inHole(c0.x, c0.z);
+          const mb = hole ? holeMesh : road, tag = hole ? "h" : "r";
+          mb.quad(vert(mb, tag, si, ti), vert(mb, tag, si + 1, ti), vert(mb, tag, si, ti + 1), vert(mb, tag, si + 1, ti + 1));
+        }
+    } else {
+      const a = road.v(lRoad[i][0], hs[i], lRoad[i][1], 0, vRoad(ii));
+      const b = road.v(rRoad[i][0], hs[i], rRoad[i][1], 2, vRoad(ii));
+      const c = road.v(lRoad[j][0], hs[j], lRoad[j][1], 0, vRoad(jj));
+      const d = road.v(rRoad[j][0], hs[j], rRoad[j][1], 2, vRoad(jj));
+      road.quad(a, b, c, d);
+    }
     // franjas laterales
     for (const side of [0, 1]) {
       const inner = side === 0 ? lRoad : rRoad;
@@ -446,7 +499,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     }
 
   // Zonas de grava / tierra: polígonos en XZ y puntos sobre su contorno (bordes más prolijos)
-  const zones = deco.filter((d) => d.kind === "zone" && d.type !== "forest" && d.poly.length >= 3).map((d) => ({ type: (d as { type: ZoneType }).type, poly: (d as { poly: LatLng[] }).poly.map((q) => proj.toXZ(q)) }));
+  const zones = deco.filter((d) => d.kind === "zone" && d.type !== "forest" && d.type !== "patch" && d.poly.length >= 3).map((d) => ({ type: (d as { type: ZoneType }).type, poly: (d as { poly: LatLng[] }).poly.map((q) => proj.toXZ(q)) }));
   for (const z of zones) {
     for (let i = 0; i < z.poly.length; i++) {
       const A = z.poly[i], B = z.poly[(i + 1) % z.poly.length];
@@ -527,6 +580,99 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   meshes.push(road.toMesh("1ROAD_SUB0", "asphalt"));
   if (!edges.empty) meshes.push(edges.toMesh("1ROAD_SUB1", "edge"));
   if (!edgesPlain.empty) meshes.push(edgesPlain.toMesh("1ROAD_SUB2", "asphalt"));
+  if (!holeMesh.empty) {
+    holeMesh.recomputeNormals();
+    meshes.push(holeMesh.toMesh("1ROAD_SUB3", "pothole"));
+  }
+  const offHoles = holes.filter((h) => index.nearest(h.x, h.z, edge + 30).d > half).length;
+  if (offHoles) warnings.push(`${offHoles === 1 ? "Un pozo quedó" : `${offHoles} pozos quedaron`} afuera del asfalto y no se hizo: ponelo sobre la pista.`);
+  // Parches de asfalto: capa apenas arriba de la pista, con superficie propia (menos agarre) y junta de brea
+  const patchMbs = { a: new MeshBuilder(), b: new MeshBuilder(), c: new MeshBuilder() };
+  const tarMb = new MeshBuilder();
+  for (const it of deco.filter((d): d is ZoneItem => d.kind === "zone" && d.type === "patch" && d.poly.length >= 3)) {
+    const patchMb = patchMbs[it.grip ?? "b"];
+    {
+      // ¿alguna parte cae sobre el asfalto? (vértices y una grilla de 1 m adentro)
+      const pc = it.poly.map((q) => proj.toXZ(q));
+      const xs0 = pc.map((q) => q[0]), zs0 = pc.map((q) => q[1]);
+      let onRoad = pc.some((q) => index.nearest(q[0], q[1], edge + 30).d < half);
+      for (let x = Math.min(...xs0); x <= Math.max(...xs0) && !onRoad; x += 1)
+        for (let z = Math.min(...zs0); z <= Math.max(...zs0) && !onRoad; z += 1)
+          if (pointInPolygon(x, z, pc) && index.nearest(x, z, edge + 30).d < half) onRoad = true;
+      if (!onRoad) {
+        warnings.push("Un parche de asfalto quedó afuera de la pista y no se dibujó: ponelo sobre el asfalto.");
+        continue;
+      }
+    }
+    const poly = it.poly.map((q) => proj.toXZ(q));
+    const roadY = (x: number, z: number) => {
+      const q = index.nearest(x, z, edge + 10);
+      return q.d < half + 0.02 ? q.h + holeDy(x, z) : null;
+    };
+    /** el parche no sale del asfalto: lo que queda afuera se corre hasta el borde */
+    const clampToRoad = (x: number, z: number): V2 => {
+      const q = index.nearest(x, z, edge + 30);
+      if (q.i < 0 || q.d <= half - 0.03) return [x, z];
+      const a = pts[q.i], b = pts[(q.i + 1) % n];
+      const cx = a[0] + (b[0] - a[0]) * q.t, cz = a[1] + (b[1] - a[1]) * q.t;
+      const k = (half - 0.03) / q.d;
+      return [cx + (x - cx) * k, cz + (z - cz) * k];
+    };
+    // puntos: borde cada 0,6 m + grilla interior de 0,6 m
+    const P: V2[] = [];
+    for (let k = 0; k < poly.length; k++) {
+      const A = poly[k], B = poly[(k + 1) % poly.length];
+      const L = Math.hypot(B[0] - A[0], B[1] - A[1]), m = Math.max(1, Math.ceil(L / 0.6));
+      for (let q = 0; q < m; q++) P.push(clampToRoad(A[0] + ((B[0] - A[0]) * q) / m, A[1] + ((B[1] - A[1]) * q) / m));
+    }
+    const xs = poly.map((q) => q[0]), zs = poly.map((q) => q[1]);
+    for (let x = Math.min(...xs) + 0.3; x < Math.max(...xs); x += 0.6)
+      for (let z = Math.min(...zs) + 0.3; z < Math.max(...zs); z += 0.6) if (pointInPolygon(x, z, poly) && index.nearest(x, z, edge + 10).d < half - 0.3) P.push([x, z]);
+    const dl = new Delaunator(P.flat());
+    const ids = new Map<number, number>();
+    const vid = (g: number) => {
+      let id = ids.get(g);
+      if (id === undefined) {
+        const [x, z] = P[g];
+        ids.set(g, (id = patchMb.v(x, (roadY(x, z) ?? 0) + 0.006, z, x / 6, z / 6)));
+      }
+      return id;
+    };
+    for (let t = 0; t < dl.triangles.length; t += 3) {
+      const [a, b, c] = [dl.triangles[t], dl.triangles[t + 1], dl.triangles[t + 2]];
+      const cx = (P[a][0] + P[b][0] + P[c][0]) / 3, cz = (P[a][1] + P[b][1] + P[c][1]) / 3;
+      if (!pointInPolygon(cx, cz, poly) || index.nearest(cx, cz, edge + 10).d > half || [a, b, c].some((g) => roadY(P[g][0], P[g][1]) === null)) continue;
+      patchMb.tri(vid(a), vid(b), vid(c), [0, 1, 0]);
+    }
+    // junta de brea en el contorno
+    const border: V2[] = [];
+    const moved: boolean[] = [];
+    for (let k = 0; k < poly.length; k++) {
+      const A = poly[k], B = poly[(k + 1) % poly.length];
+      const L = Math.hypot(B[0] - A[0], B[1] - A[1]), m = Math.max(1, Math.ceil(L / 0.6));
+      for (let q = 0; q < m; q++) {
+        const x = A[0] + ((B[0] - A[0]) * q) / m, z = A[1] + ((B[1] - A[1]) * q) / m;
+        const c = clampToRoad(x, z);
+        border.push(c);
+        moved.push(c[0] !== x || c[1] !== z);
+      }
+    }
+    for (let k = 0; k < border.length; k++) {
+      const A = border[k], B = border[(k + 1) % border.length];
+      if (moved[k] && moved[(k + 1) % border.length]) continue; // sobre el borde de la pista no va junta
+      const ya = roadY(A[0], A[1]), yb = roadY(B[0], B[1]);
+      if (ya === null || yb === null) continue;
+      const dx = B[0] - A[0], dz = B[1] - A[1], l = Math.hypot(dx, dz) || 1;
+      const nx = (-dz / l) * 0.05, nz = (dx / l) * 0.05;
+      const q = [
+        tarMb.v(A[0] - nx, ya + 0.01, A[1] - nz, 0, 0), tarMb.v(A[0] + nx, ya + 0.01, A[1] + nz, 1, 0),
+        tarMb.v(B[0] - nx, yb + 0.01, B[1] - nz, 0, 1), tarMb.v(B[0] + nx, yb + 0.01, B[1] + nz, 1, 1),
+      ];
+      tarMb.quad(q[0], q[1], q[2], q[3], [0, 1, 0]);
+    }
+  }
+  for (const [g, mb] of Object.entries(patchMbs)) if (!mb.empty) meshes.push(mb.toMesh(`1PATCH${g.toUpperCase()}_SUB0`, "patch", { castShadows: false }));
+  if (!tarMb.empty) meshes.push(tarMb.toMesh("PATCH_TAR", "tar", { castShadows: false }));
   if (!kerbs.empty) meshes.push(kerbs.toMesh("1KERB_SUB0", "kerb"));
   // franja afuera de la línea blanca: misma superficie y textura que el terreno de al lado
   const outside = new Map<string, MeshBuilder>();

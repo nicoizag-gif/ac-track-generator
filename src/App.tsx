@@ -6,7 +6,7 @@ import { AdEditor } from "./app/AdEditor";
 import { KERB_DEFAULT, TIRE_DEFAULT } from "./core/textures";
 import { adPlacement, fractionOnWall, pointOnLine, spanOnLine } from "./app/adPlace";
 import { MapEditor, type CtrlPoint, type DecoShape } from "./app/MapEditor";
-import { AD_WALLS, CATALOG, catalog, PIT_LIMIT_DEFAULT, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type PointItem, type WallItem } from "./core/deco";
+import { AD_WALLS, CATALOG, catalog, type ZoneItem, PIT_LIMIT_DEFAULT, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type PointItem, type WallItem } from "./core/deco";
 import { Preview3D, type PreviewHandle } from "./app/Preview3D";
 import { chainWays, fetchRaceways, geocode, routeBetween, simplify, type OsmWay } from "./app/services";
 import { buildTrack, DEFAULT_PARAMS, type BuildParams, type TrackBuild } from "./core/build";
@@ -567,7 +567,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
       return;
     }
     if (zoneDraft.length < 3) return;
-    setDeco((d) => [...d, { id, kind: "zone", type: c.type as "gravel" | "dirt" | "asphalt" | "forest", poly: zoneDraft, ...(c.type === "forest" ? { spacing: 8 } : {}) }]);
+    setDeco((d) => [...d, { id, kind: "zone", type: c.type as ZoneItem["type"], poly: zoneDraft, ...(c.type === "forest" ? { spacing: 8 } : {}) }]);
     setZoneDraft([]);
     setSelDeco(id);
   }
@@ -854,6 +854,21 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
             {sd.kind === "wall" && ["mhrow", "busrow", "truckrow"].includes(sd.type) && (
               <button onClick={() => updDeco(sd.id, { flip: !sd.flip })}>⇄ Dar vuelta los vehículos</button>
             )}
+            {sd.kind === "point" && sd.type === "pothole" && (
+              <>
+                <label className="row">
+                  <span>Diámetro</span>
+                  <input type="range" min={0.3} max={4} step={0.1} value={sd.size ?? 1} onChange={(e) => updDeco(sd.id, { size: +e.target.value })} />
+                  <b>{(sd.size ?? 1).toFixed(1)} m</b>
+                </label>
+                <label className="row">
+                  <span>Profundidad</span>
+                  <input type="range" min={2} max={25} step={1} value={sd.depth ?? 8} onChange={(e) => updDeco(sd.id, { depth: +e.target.value })} />
+                  <b>{sd.depth ?? 8} cm</b>
+                </label>
+                <p className="hint">Ponelo sobre el asfalto. Para varios pozos juntos, poné varios chicos.</p>
+              </>
+            )}
             {sd.kind === "point" && sd.type === "gantrylight" && (
               <label className="row">
                 <span>Largo del brazo</span>
@@ -886,6 +901,14 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
                 trackSide={sd.ad?.img && preview2D.geo ? adPlacement(sd.pts, sd.type, sd.ad, preview2D.geo.proj, preview2D.geo.pts).trackSide : null}
                 onChange={(ad) => updDeco(sd.id, { ad })}
               />
+            )}
+            {sd.kind === "zone" && sd.type === "patch" && (
+              <div className="btns">
+                <span>Agarre:</span>
+                {([["a", "Pierde poco"], ["b", "Pierde bastante"], ["c", "Pierde mucho"]] as const).map(([g, l]) => (
+                  <button key={g} className={(sd.grip ?? "b") === g ? "on" : ""} onClick={() => updDeco(sd.id, { grip: g })}>{l}</button>
+                ))}
+              </div>
             )}
             {sd.kind === "zone" && sd.type === "forest" && (
               <label className="row">

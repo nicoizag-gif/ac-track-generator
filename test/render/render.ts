@@ -9,12 +9,20 @@ const c = { lat: -32.48, lng: -58.23 };
 const m = (dx: number, dz: number) => ({ lat: c.lat - dz / 111320, lng: c.lng + dx / (111320 * Math.cos((c.lat * Math.PI) / 180)) });
 const ctrl = [m(0, 0), m(300, 0), m(400, 100), m(300, 200), m(0, 200), m(-100, 100)];
 const logo = renderText("RÍO URUGUAY SIM", "#ffffff", "#0d47a1", "arch");
+// punto real sobre la pista: la posición de largada 0 (los pozos y parches se ubican desde ahí)
+const b0 = buildTrack(ctrl, new FunctionDem(() => 10), { ...DEFAULT_PARAMS } as any, []);
+const s0 = b0.dummies.find((d) => d.name === "AC_START_0")!.matrix;
+const sx = s0[12], sz = s0[14], fx = s0[8], fz = s0[10]; // posición y adelante
+const onT = (fw: number, lat: number) => b0.projection.toLatLng(sx + fx * fw - fz * lat, sz + fz * fw + fx * lat);
 const deco: any[] = [
   { id: "g", kind: "point", type: "gantrylight", ...m(150, -13), yaw: null, seed: 1, size: 9 },
   { id: "a", kind: "point", type: "arch", ...m(80, 0), yaw: null, seed: 2, size: 12, color: "#1e88e5", ad: { mode: "text", ...logo } },
   { id: "t", kind: "linear", type: "tirerow", f0: 0.02, f1: 0.12, side: 1, offset: 10 },
   { id: "w", kind: "wall", type: "tirewall", pts: [m(170, 12), m(260, 12)] },
   { id: "pr", kind: "path", type: "pitroad", pts: [m(40, -8), m(90, -30), m(220, -30), m(280, -10)], width: 12, lim0: 0.2, lim1: 0.8 },
+  { id: "ph", kind: "point", type: "pothole", ...onT(-30, 2), yaw: null, seed: 3, size: 1.4, depth: 12 },
+  { id: "ph2", kind: "point", type: "pothole", ...onT(-33, -1), yaw: null, seed: 4, size: 0.7, depth: 8 },
+  { id: "pa", kind: "zone", type: "patch", poly: [onT(-50, -3), onT(-40, -3.5), onT(-39, 2), onT(-49, 2.5)], grip: "b" },
   { id: "n", kind: "linear", type: "noline", f0: 0.03, f1: 0.08, side: 0, offset: 7 },
 ];
 const params = { ...DEFAULT_PARAMS, kerbRadius: 400, kerbHeight: 12, kerbColors: ["#1565c0", "#ffffff"], tireColors: ["#1e4fd8", "#f2f2f2"] } as any;

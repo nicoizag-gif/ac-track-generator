@@ -2,8 +2,8 @@
 import type { LatLng } from "./geo";
 
 export type LinearType = "guardrail" | "tirewall" | "concrete" | "fence" | "pitrow" | "standrow" | "pitlane" | "tirerow" | "tentrow" | "bleacherrow" | "motorhomerow" | "nokerb" | "addkerb" | "noline";
-export type PointType = "gantrylight" | "arch" | "bus" | "truck" | "toiletS" | "toiletM" | "toiletL" | "cone" | "motorhome" | "bleacher" | "kartlight" | "tent" | "tirestack" | "grandstand" | "pitbuilding" | "tree" | "trees" | "lighttower" | "billboard";
-export type ZoneType = "gravel" | "dirt" | "asphalt" | "forest";
+export type PointType = "pothole" | "gantrylight" | "arch" | "bus" | "truck" | "toiletS" | "toiletM" | "toiletL" | "cone" | "motorhome" | "bleacher" | "kartlight" | "tent" | "tirestack" | "grandstand" | "pitbuilding" | "tree" | "trees" | "lighttower" | "billboard";
+export type ZoneType = "gravel" | "dirt" | "asphalt" | "forest" | "patch";
 
 /** Objeto a lo largo de la pista, entre dos fracciones de vuelta (sentido de carrera). */
 export interface LinearItem {
@@ -26,7 +26,8 @@ export interface PointItem {
   seed: number;
   ad?: AdSpec; // carteles / arco: imagen o texto propio
   color?: string; // arco inflable: color (#rrggbb)
-  size?: number; // arco: ancho libre (m) · semáforo de pórtico: largo del brazo (m)
+  size?: number; // arco: ancho libre (m) · semáforo de pórtico: largo del brazo (m) · pozo: diámetro (m)
+  depth?: number; // pozo: profundidad (cm)
 }
 
 /** Publicidad: imagen propia o texto. `img` es el PNG ya armado (data URL) que usa el generador. */
@@ -49,6 +50,7 @@ export interface ZoneItem {
   type: ZoneType;
   poly: LatLng[];
   spacing?: number; // arboleda: metros entre árboles
+  grip?: "a" | "b" | "c"; // parche: cuánto agarre pierde (a = poco, c = mucho)
 }
 
 /** Pared / barrera dibujada a mano: tramos rectos entre los puntos del usuario. */
@@ -122,6 +124,8 @@ export const CATALOG: CatalogEntry[] = [
   { type: "toiletM", kind: "point", section: "decorativo", label: "Baños medianos", icon: "🚻", color: "#1565c0", help: "Fila de 4 baños químicos. Clic donde los querés." },
   { type: "toiletL", kind: "point", section: "decorativo", label: "Baños grandes", icon: "🚻", color: "#0d47a1", help: "Edificio de baños de 12 m con 4 puertas. Clic donde lo querés." },
   { type: "cone", kind: "point", section: "decorativo", label: "Cono", icon: "🔶", color: "#ff6d00", help: "Cada clic pone un cono." },
+  { type: "patch", kind: "zone", section: "superficie", label: "Parche de asfalto", icon: "⬛", color: "#37474f", help: "Clics marcando el contorno del parche SOBRE la pista y ✅ Terminar zona. Queda asfalto más nuevo y oscuro con la junta de brea, y con menos agarre (elegís cuánto)." },
+  { type: "pothole", kind: "point", section: "superficie", label: "Pozo", icon: "🕳", color: "#212121", help: "Clic sobre la pista donde va el pozo. Es un hundimiento de verdad: el auto lo pisa. Después elegís el diámetro y la profundidad." },
   { type: "forest", kind: "zone", section: "decorativo", label: "Arboleda", icon: "🌳", color: "#2e7d32", help: "Clics marcando el contorno de la zona y ✅ Terminar zona: se llena de árboles. La densidad se cambia después." },
   { type: "motorhomerow", kind: "linear", section: "decorativo", label: "Fila de motorhomes (vieja)", icon: "🚐", color: "#cfd8dc", help: "", hidden: true },
   { type: "grandstand", kind: "point", section: "decorativo", label: "Tribuna", icon: "🏟", color: "#3f51b5", help: "Clic donde la querés. Mira sola hacia la pista." },
