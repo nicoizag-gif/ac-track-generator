@@ -1160,6 +1160,15 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
             <b>{(params.kerbHeight ?? 0) === 0 ? "planos" : `${params.kerbHeight} cm`}</b>
           </label>
           <label className="row">
+            <span>Pasto</span>
+            <select value={params.grassRough ?? 1} onChange={(e) => setParams({ ...params, grassRough: +e.target.value })}>
+              <option value={0}>Liso</option>
+              <option value={1}>Normal (algo irregular)</option>
+              <option value={2}>Con pozos chicos</option>
+              <option value={3}>Muy pozeado</option>
+            </select>
+          </label>
+          <label className="row">
             <span>Línea del medio</span>
             <select value={params.centerLine ?? "none"} onChange={(e) => setParams({ ...params, centerLine: e.target.value as BuildParams["centerLine"] })}>
               <option value="none">No</option>

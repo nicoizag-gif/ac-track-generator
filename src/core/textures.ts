@@ -272,3 +272,36 @@ export function potholeTexture(): Rgba {
     return [base.data[i] * k + stone, base.data[i + 1] * k + stone * 0.95, base.data[i + 2] * k + stone * 0.9];
   });
 }
+
+/** Pasto con pozitos: manchas de tierra oscura con borde (la textura repite cada 8 m). */
+export function roughGrassTexture(level: number): Rgba {
+  const img = grassTexture();
+  if (level < 2) return img;
+  const S = img.width;
+  const r = rng(77 + level);
+  const count = level >= 3 ? 70 : 30;
+  const d = img.data;
+  for (let k = 0; k < count; k++) {
+    const cx = r() * S, cy = r() * S;
+    const rad = 4 + r() * (level >= 3 ? 8 : 6); // 1 px ≈ 1,6 cm → pozos de ~12 a 40 cm
+    const ry = rad * (0.6 + r() * 0.5);
+    for (let y = -Math.ceil(rad) - 2; y <= Math.ceil(rad) + 2; y++)
+      for (let x = -Math.ceil(rad) - 2; x <= Math.ceil(rad) + 2; x++) {
+        const e = Math.hypot(x / rad, y / ry);
+        if (e > 1.15) continue;
+        const px = (((Math.round(cx + x) % S) + S) % S), py = (((Math.round(cy + y) % S) + S) % S);
+        const i = (py * S + px) * 4;
+        if (e < 1) {
+          // tierra en el fondo del pozo, más oscura al centro
+          // mezcla con el pasto: centro más tierra, bordes más pasto
+          const w = 0.75 * (1 - e * e);
+          const n = r() * 12;
+          d[i] = d[i] * (1 - w) + (62 + n) * w; d[i + 1] = d[i + 1] * (1 - w) + (54 + n) * w; d[i + 2] = d[i + 2] * (1 - w) + (36 + n) * w;
+        } else {
+          // borde: pasto un poco más claro (tierra levantada)
+          d[i] = Math.min(255, d[i] * 1.12); d[i + 1] = Math.min(255, d[i + 1] * 1.08); d[i + 2] = Math.min(255, d[i + 2] * 1.05);
+        }
+      }
+  }
+  return img;
+}

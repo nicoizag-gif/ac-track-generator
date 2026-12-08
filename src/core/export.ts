@@ -53,10 +53,10 @@ FF_EFFECT=NULL
 DIRT_ADDITIVE=1
 IS_VALID_TRACK=0
 BLACK_FLAG_TIME=0
-SIN_HEIGHT=0.02
-SIN_LENGTH=0.4
+SIN_HEIGHT={GRASS_SH}
+SIN_LENGTH={GRASS_SL}
 IS_PITLANE=0
-VIBRATION_GAIN=0.15
+VIBRATION_GAIN={GRASS_VG}
 VIBRATION_LENGTH=0.5
 
 [SURFACE_2]
@@ -189,6 +189,18 @@ VIBRATION_GAIN=0.05
 VIBRATION_LENGTH=0.6
 `;
 
+/** Pasto: cuán pozeado (0 liso … 3 muy pozeado) → ondulación de la superficie en el juego. */
+export const GRASS_ROUGH: { sh: number; sl: number; vg: number }[] = [
+  { sh: 0, sl: 0.4, vg: 0.05 },
+  { sh: 0.02, sl: 0.4, vg: 0.15 },
+  { sh: 0.045, sl: 0.3, vg: 0.3 },
+  { sh: 0.08, sl: 0.25, vg: 0.5 },
+];
+export function surfacesIni(grassRough = 1): string {
+  const g = GRASS_ROUGH[Math.max(0, Math.min(3, Math.round(grassRough)))];
+  return SURFACES_INI.replace("{GRASS_SH}", String(g.sh)).replace("{GRASS_SL}", String(g.sl)).replace("{GRASS_VG}", String(g.vg));
+}
+
 function material(name: string, texture: string, specular: number, alpha = false, emissive: [number, number, number] = [0, 0, 0]): Kn5Material {
   return {
     name,
@@ -296,7 +308,7 @@ export async function buildTrackZip(build: TrackBuild, meta: TrackMeta, roadWidt
   const map = makeMap(build, roadWidth);
   root.file("map.png", map.png);
   root.folder("data")!.file("map.ini", map.ini);
-  root.folder("data")!.file("surfaces.ini", SURFACES_INI);
+  root.folder("data")!.file("surfaces.ini", surfacesIni(build.grassRough));
   root.folder("ai")!.file("fast_lane.ai", buildAiLine(build, { roadWidth, stripWidth }).bytes);
   const uiDir = root.folder("ui")!;
   uiDir.file("ui_track.json", JSON.stringify(uiJson(build, meta, roadWidth), null, 2));
@@ -325,7 +337,7 @@ export async function buildMultiLayoutZip(folder: string, layouts: LayoutEntry[]
     const map = makeMap(build, roadWidth);
     lay.file("map.png", map.png);
     lay.folder("data")!.file("map.ini", map.ini);
-    lay.folder("data")!.file("surfaces.ini", SURFACES_INI);
+    lay.folder("data")!.file("surfaces.ini", surfacesIni(build.grassRough));
     lay.folder("ai")!.file("fast_lane.ai", buildAiLine(build, { roadWidth, stripWidth: stripWidth ?? 1.5 }).bytes);
     const ui = root.folder("ui")!.folder(id)!;
     ui.file("ui_track.json", JSON.stringify(uiJson(build, meta, roadWidth), null, 2));

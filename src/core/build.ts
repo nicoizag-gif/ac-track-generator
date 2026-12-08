@@ -21,7 +21,7 @@ import { pointInPolygon, SegmentIndex } from "./spatial";
 import { MeshBuilder } from "./mesh";
 import { PIT_LIMIT_DEFAULT, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type PointItem, type ZoneItem, type ZoneType } from "./deco";
 import { buildDecoration } from "./objects";
-import { KERB_DEFAULT, TIRE_DEFAULT, kerbTexture, tiresTexture, type Rgba } from "./textures";
+import { KERB_DEFAULT, TIRE_DEFAULT, kerbTexture, roughGrassTexture, tiresTexture, type Rgba } from "./textures";
 type V3 = [number, number, number];
 
 export interface BuildParams {
@@ -34,6 +34,7 @@ export interface BuildParams {
   kerbHeight?: number; // altura de los pianos, cm (0 = planos)
   edgeAsphalt?: boolean; // asfalto afuera de la línea blanca (por defecto no: pasto)
   centerLine?: "none" | "solid" | "dashed"; // línea blanca del medio en toda la pista
+  grassRough?: number; // pasto: 0 liso, 1 normal, 2 con pozos, 3 muy pozeado
   terrainMargin: number; // m alrededor del circuito
   terrainSpacing: number; // m entre puntos de la grilla del terreno
   blendDistance: number; // m de transición entre la pista y el terreno real
@@ -78,6 +79,8 @@ export interface TrackBuild {
     triangles: number;
   };
   warnings: string[];
+  /** cuán pozeado es el pasto (0..3), va a surfaces.ini */
+  grassRough?: number;
   startIndex: number;
 }
 
@@ -763,6 +766,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     tirepaint1: tiresTexture(tc[0], tc[0]),
     tirepaint2: tiresTexture(tc[1], tc[1]),
   };
+  if ((p.grassRough ?? 1) >= 2) customTex.grass = roughGrassTexture(p.grassRough!);
   if (deco.length) {
     const dres = buildDecoration(
         {
@@ -930,6 +934,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
       triangles: meshes.reduce((s, m) => s + m.indices.length / 3, 0),
     },
     warnings,
+    grassRough: p.grassRough ?? 1,
     startIndex: si,
   };
 }
