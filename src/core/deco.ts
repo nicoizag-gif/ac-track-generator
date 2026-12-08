@@ -57,7 +57,7 @@ export interface ZoneItem {
 }
 
 /** Pared / barrera dibujada a mano: tramos rectos entre los puntos del usuario. */
-export type WallType = "guardrail" | "tirewall" | "concrete" | "pitwall" | "fence" | "tirerow" | "farmfence" | "mhrow" | "busrow" | "truckrow";
+export type WallType = "guardrail" | "tirewall" | "concrete" | "pitwall" | "fence" | "tirerow" | "farmfence" | "mhrow" | "busrow" | "truckrow" | "carrow" | "crowdrow";
 export interface WallItem {
   id: string;
   kind: "wall";
@@ -127,6 +127,8 @@ export const CATALOG: CatalogEntry[] = [
   { type: "bus", kind: "point", section: "decorativo", label: "Colectivo", icon: "🚌", color: "#90caf9", help: "Clic donde lo querés y después giralo con Rotación." },
   { type: "busrow", kind: "wall", section: "decorativo", label: "Fila de colectivos", icon: "🚌", color: "#64b5f6", help: "Clics por donde va la fila (cada clic es una esquina) y ✅ Terminar. Quedan estacionados costado con costado; con ⇄ los das vuelta." },
   { type: "truck", kind: "point", section: "decorativo", label: "Camión de equipo", icon: "🚛", color: "#ef9a9a", help: "Clic donde lo querés y después giralo con Rotación." },
+  { type: "carrow", kind: "wall", section: "decorativo", label: "Fila de autos (sedán, pickup y motos)", icon: "🚗", color: "#90caf9", help: "Clics por donde va la fila (cada clic es una esquina) y ✅ Terminar. Quedan estacionados de trompa, mezclados: sedanes, pickups y motos de distintos colores; con ⇄ los das vuelta." },
+  { type: "crowdrow", kind: "wall", section: "decorativo", label: "Fila de espectadores", icon: "👥", color: "#ffb74d", help: "Clics por donde va la fila (cada clic es una esquina) y ✅ Terminar. Gente parada en dos filas, con ropa de distintos colores, algunos con los brazos arriba. Miran hacia un lado; con ⇄ los das vuelta." },
   { type: "truckrow", kind: "wall", section: "decorativo", label: "Fila de camiones", icon: "🚛", color: "#e57373", help: "Clics por donde va la fila (cada clic es una esquina) y ✅ Terminar. Quedan estacionados costado con costado; con ⇄ los das vuelta." },
   { type: "toiletS", kind: "point", section: "decorativo", label: "Baño chico", icon: "🚻", color: "#1e88e5", help: "Un baño químico. Clic donde lo querés." },
   { type: "toiletM", kind: "point", section: "decorativo", label: "Baños medianos", icon: "🚻", color: "#1565c0", help: "Fila de 4 baños químicos. Clic donde los querés." },

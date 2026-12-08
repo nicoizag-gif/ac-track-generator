@@ -33,6 +33,8 @@ const deco: any[] = [
   { id: "sh3", kind: "point", type: "shed", ...onT(-15, -32), yaw: null, seed: 3, size: 3 },
   { id: "amb", kind: "point", type: "ambulance", ...onT(-60, -13), yaw: null, seed: 4 },
   { id: "res", kind: "point", type: "rescue", ...onT(-68, -13), yaw: null, seed: 5 },
+  { id: "cr", kind: "wall", type: "carrow", pts: [onT(-130, -20), onT(-95, -20)] },
+  { id: "pp", kind: "wall", type: "crowdrow", pts: [onT(-130, -11), onT(-100, -11)] },
   { id: "wd", kind: "linear", type: "width", f0: 0.55, f1: 0.75, side: 0, offset: 0, width: 20 },
   { id: "wd2", kind: "linear", type: "width", f0: 0.85, f1: 0.92, side: 0, offset: 0, width: 6 },
   { id: "bk", kind: "linear", type: "bank", f0: 0.15, f1: 0.4, side: 0, offset: 0, angle: 10 },

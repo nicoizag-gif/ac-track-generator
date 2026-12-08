@@ -300,7 +300,7 @@ function wallPolyline(ctx: DecoContext, it: WallItem): V3[] {
 
 function buildAlong(b: Bins, ctx: DecoContext, type: string, P: V3[], flip = false, adSpec?: AdSpec) {
   if (P.length < 2) return;
-  const decorative = ["pitrow", "standrow", "tentrow", "bleacherrow", "motorhomerow", "mhrow", "busrow", "truckrow", "nokerb", "addkerb"].includes(type);
+  const decorative = ["pitrow", "standrow", "tentrow", "bleacherrow", "motorhomerow", "mhrow", "busrow", "truckrow", "carrow", "crowdrow", "nokerb", "addkerb"].includes(type);
   if (type === "nokerb" || type === "addkerb") return;
   let cum = 0;
   const col = b.collision;
@@ -352,6 +352,8 @@ function buildAlong(b: Bins, ctx: DecoContext, type: string, P: V3[], flip = fal
   if (type === "mhrow") parkedRow(ctx, P, 3.6, flip, (fr) => motorhome(b, fr));
   if (type === "busrow") parkedRow(ctx, P, 3.8, flip, (fr, k) => bus(b, fr, k));
   if (type === "truckrow") parkedRow(ctx, P, 4.0, flip, (fr, k) => truck(b, fr, k));
+  if (type === "carrow") carRow(b, ctx, P, flip);
+  if (type === "crowdrow") crowdRow(b, ctx, P, flip);
   if (type === "motorhomerow") moduleRow(b, ctx, P, 10, (fr) => motorhome(b, fr));
   if (type === "bleacherrow") moduleRow(b, ctx, P, 8.4, (fr) => bleacher(b, fr, 4));
   if (type === "tirerow") moduleRow(b, ctx, P, 0.62, (fr, k) => tireStack(b, fr, k));
@@ -482,6 +484,142 @@ function parkedRow(ctx: DecoContext, P: V3[], spacing: number, flip: boolean, bu
     const dx = P[j + 1][0] - P[j][0], dz = P[j + 1][2] - P[j][2];
     const f: V2 = flip ? [-dx, -dz] : [dx, dz];
     build(new Frame([x, ctx.terrainH(x, z), z], f), k);
+  }
+}
+
+// ---------- Autos estacionados ----------
+const CAR_COLORS = ["#e8e8e8", "#1b1b1b", "#9ea3a8", "#5c6166", "#b71c1c", "#0d47a1", "#f2f2ee", "#2e3a46", "#7b1f1f", "#c9b79c", "#1f5f3a", "#e0e0e0"];
+
+/** Sedán (largo sobre X, ancho centrado en Z). */
+function sedan(b: Bins, fr: Frame, hex: string) {
+  const body = b.get(b.color(hex, "white")), D = b.get("dark"), hw = 0.88;
+  box(body, fr, -2.3, 0.32, -hw, 2.3, 0.92, hw); // carrocería
+  box(body, fr, -1.25, 0.92, -hw + 0.08, 0.85, 1.42, hw - 0.08); // habitáculo
+  quad(D, fr.p(0.86, 1.38, hw - 0.12), fr.p(0.86, 1.38, -hw + 0.12), fr.p(0.86, 0.95, hw - 0.12), fr.p(0.86, 0.95, -hw + 0.12), fr.d(1, 0, 0)); // parabrisas
+  quad(D, fr.p(-1.26, 1.38, -hw + 0.12), fr.p(-1.26, 1.38, hw - 0.12), fr.p(-1.26, 0.95, -hw + 0.12), fr.p(-1.26, 0.95, hw - 0.12), fr.d(-1, 0, 0)); // luneta
+  for (const sg of [-1, 1]) {
+    const z = sg * (hw - 0.07);
+    const q = (x0: number, x1: number) => (sg > 0 ? quad(D, fr.p(x0, 1.36, z), fr.p(x1, 1.36, z), fr.p(x0, 0.97, z), fr.p(x1, 0.97, z), fr.d(0, 0, 1)) : quad(D, fr.p(x1, 1.36, z), fr.p(x0, 1.36, z), fr.p(x1, 0.97, z), fr.p(x0, 0.97, z), fr.d(0, 0, -1)));
+    q(-1.15, -0.2);
+    q(-0.12, 0.78);
+  }
+  box(b.get(b.color("#fff3c4", "white")), fr, 2.3, 0.62, -hw + 0.1, 2.32, 0.78, -hw + 0.4); // faros
+  box(b.get(b.color("#fff3c4", "white")), fr, 2.3, 0.62, hw - 0.4, 2.32, 0.78, hw - 0.1);
+  box(b.get("red"), fr, -2.32, 0.7, -hw + 0.1, -2.3, 0.85, -hw + 0.4); // luces traseras
+  box(b.get("red"), fr, -2.32, 0.7, hw - 0.4, -2.3, 0.85, hw - 0.1);
+  wheels4(b, fr, [-1.45, 1.45], hw, 0.32);
+  box(b.collision, fr, -2.3, 0, -hw, 2.3, 1.42, hw);
+}
+
+/** Pickup doble cabina (sin equipo). */
+function pickup(b: Bins, fr: Frame, hex: string) {
+  const body = b.get(b.color(hex, "white")), D = b.get("dark"), hw = 0.93;
+  box(body, fr, 1.2, 0.5, -hw, 2.65, 1.12, hw);
+  box(body, fr, -0.6, 0.5, -hw, 1.2, 1.8, hw);
+  box(body, fr, -2.65, 0.5, -hw, -0.6, 1.05, hw);
+  box(D, fr, -2.55, 1.0, -hw + 0.08, -0.65, 1.06, hw - 0.08);
+  quad(D, fr.p(1.21, 1.7, hw - 0.08), fr.p(1.21, 1.7, -hw + 0.08), fr.p(1.21, 1.18, hw - 0.08), fr.p(1.21, 1.18, -hw + 0.08), fr.d(1, 0, 0));
+  for (const sg of [-1, 1]) {
+    const z = sg * (hw + 0.01);
+    const q = (x0: number, x1: number) => (sg > 0 ? quad(D, fr.p(x0, 1.72, z), fr.p(x1, 1.72, z), fr.p(x0, 1.25, z), fr.p(x1, 1.25, z), fr.d(0, 0, 1)) : quad(D, fr.p(x1, 1.72, z), fr.p(x0, 1.72, z), fr.p(x1, 1.25, z), fr.p(x0, 1.25, z), fr.d(0, 0, -1)));
+    q(-0.5, 0.3);
+    q(0.38, 1.12);
+  }
+  box(b.get("metal"), fr, 2.65, 0.45, -hw + 0.05, 2.75, 0.7, hw - 0.05); // paragolpes
+  wheels4(b, fr, [-1.7, 1.75], hw, 0.38);
+  box(b.collision, fr, -2.65, 0, -hw, 2.65, 1.8, hw);
+}
+
+/** Moto parada (largo sobre X), con un poquito de inclinación sobre el pie. */
+function moto(b: Bins, fr0: Frame, hex: string, z: number) {
+  const fr = new Frame(fr0.p(0, 0, z), [fr0.F[0], fr0.F[2]]);
+  const body = b.get(b.color(hex, "red")), D = b.get("dark"), M = b.get("metal");
+  for (const x of [-0.72, 0.72]) box(D, fr, x - 0.32, 0, -0.06, x + 0.32, 0.64, 0.06); // ruedas
+  box(M, fr, 0.55, 0.3, -0.03, 0.85, 1.0, 0.03); // horquilla
+  box(body, fr, -0.35, 0.55, -0.16, 0.6, 0.95, 0.16); // tanque y motor
+  box(D, fr, -0.85, 0.85, -0.14, 0.0, 0.98, 0.14); // asiento
+  box(body, fr, -0.95, 0.7, -0.1, -0.6, 0.88, 0.1); // cola
+  box(M, fr, 0.75, 1.0, -0.38, 0.82, 1.05, 0.38); // manubrio
+  box(D, fr, -0.2, 0.25, -0.12, 0.35, 0.55, 0.12); // motor
+}
+
+/** Fila de autos estacionados de trompa, mezclados: sedanes, pickups y grupos de motos. */
+function carRow(b: Bins, ctx: DecoContext, P: V3[], flip: boolean) {
+  const cum = [0];
+  for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][2] - P[i - 1][2]));
+  const total = cum[cum.length - 1];
+  const r = rng(Math.round(P[0][0] * 7 + P[0][2] * 13) & 0xffff);
+  let s = 1.4, j = 0;
+  while (s < total - 1.2) {
+    const kind = r() < 0.48 ? "sedan" : r() < 0.7 ? "pickup" : "motos";
+    const slot = kind === "pickup" ? 2.9 : 2.7; // ancho del lugar
+    const at = s + slot / 2 - 1.35;
+    if (at > total - 1.2) break;
+    while (j < P.length - 2 && cum[j + 1] < at) j++;
+    const t = (at - cum[j]) / (cum[j + 1] - cum[j] || 1);
+    const x = P[j][0] + (P[j + 1][0] - P[j][0]) * t, z = P[j][2] + (P[j + 1][2] - P[j][2]) * t;
+    const dx = P[j + 1][0] - P[j][0], dz = P[j + 1][2] - P[j][2];
+    const fr = new Frame([x, ctx.terrainH(x, z), z], flip ? [-dx, -dz] : [dx, dz]);
+    const col = CAR_COLORS[Math.floor(r() * CAR_COLORS.length)];
+    if (r() > 0.12) {
+      // a veces queda un lugar vacío
+      if (kind === "sedan") sedan(b, fr, col);
+      else if (kind === "pickup") pickup(b, fr, col);
+      else {
+        const nm = 2 + Math.floor(r() * 2);
+        for (let q = 0; q < nm; q++) moto(b, fr, ["#c62828", "#1565c0", "#212121", "#f57f17", "#2e7d32"][Math.floor(r() * 5)], (q - (nm - 1) / 2) * 0.85);
+      }
+    }
+    s += slot;
+  }
+}
+
+// ---------- Espectadores ----------
+const SHIRTS = ["#c62828", "#1565c0", "#f5f5f5", "#212121", "#2e7d32", "#f9a825", "#6a1b9a", "#ef6c00", "#00838f", "#9e9e9e", "#ad1457", "#4e342e"];
+const PANTS = ["#1a237e", "#212121", "#3e2723", "#455a64", "#283593", "#5d4037", "#cfd8dc"];
+const SKINS = ["#f1c7a6", "#d9a47e", "#b27b55", "#8a5a3c", "#e8b994"];
+
+/** Persona parada mirando hacia +Z, con variaciones de altura, ropa y brazos. */
+function person(b: Bins, fr: Frame, r: () => number) {
+  const k = 0.9 + r() * 0.2; // altura
+  const shirt = b.get(b.color(SHIRTS[Math.floor(r() * SHIRTS.length)], "white"));
+  const pants = b.get(b.color(PANTS[Math.floor(r() * PANTS.length)], "dark"));
+  const skin = b.get(b.color(SKINS[Math.floor(r() * SKINS.length)], "orange"));
+  for (const x of [-0.1, 0.1]) box(pants, fr, x - 0.07, 0, -0.08, x + 0.07, 0.82 * k, 0.08);
+  box(shirt, fr, -0.19, 0.82 * k, -0.11, 0.19, 1.4 * k, 0.11);
+  box(skin, fr, -0.1, 1.42 * k, -0.1, 0.1, 1.64 * k, 0.1);
+  if (r() < 0.25) box(b.get(b.color(SHIRTS[Math.floor(r() * SHIRTS.length)], "white")), fr, -0.11, 1.6 * k, -0.11, 0.11, 1.68 * k, 0.11); // gorra
+  else box(b.get(b.color(["#2b1d14", "#4a3020", "#111111", "#7a5a32"][Math.floor(r() * 4)], "dark")), fr, -0.105, 1.58 * k, -0.105, 0.105, 1.66 * k, 0.105); // pelo
+  const up = r();
+  for (const sx of [-1, 1]) {
+    const x0 = sx > 0 ? 0.19 : -0.28, x1 = sx > 0 ? 0.28 : -0.19;
+    if (up < 0.22 || (up < 0.35 && sx > 0)) box(shirt, fr, x0, 1.32 * k, -0.05, x1, 1.95 * k, 0.05); // brazo arriba (festejando)
+    else box(shirt, fr, x0, 0.9 * k, -0.05, x1, 1.38 * k, 0.05);
+  }
+}
+
+/** Fila de espectadores: dos filas de gente, irregular, mirando para el mismo lado. */
+function crowdRow(b: Bins, ctx: DecoContext, P: V3[], flip: boolean) {
+  const r = rng(Math.round(P[0][0] * 11 + P[0][2] * 17) & 0xffff);
+  const cum = [0];
+  for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][2] - P[i - 1][2]));
+  const total = cum[cum.length - 1];
+  let j = 0;
+  for (let s = 0.3; s < total - 0.2; s += 0.55 + r() * 0.35) {
+    while (j < P.length - 2 && cum[j + 1] < s) j++;
+    const t = (s - cum[j]) / (cum[j + 1] - cum[j] || 1);
+    const dx = P[j + 1][0] - P[j][0], dz = P[j + 1][2] - P[j][2], l = Math.hypot(dx, dz) || 1;
+    // miran perpendicular a la fila (a la izquierda del sentido en que se dibujó, o al revés con ⇄)
+    const sg = flip ? -1 : 1;
+    const look: V2 = [(dz / l) * sg, (-dx / l) * sg];
+    for (let row = 0; row < 2; row++) {
+      if (r() < 0.15) continue; // huecos
+      const back = row * 0.7 + r() * 0.2, side = (r() - 0.5) * 0.2;
+      const x = P[j][0] + dx * t - look[0] * back + (dx / l) * side, z = P[j][2] + dz * t - look[1] * back + (dz / l) * side;
+      const turn = (r() - 0.5) * 0.5; // no todos miran derecho
+      const f: V2 = [look[0] * Math.cos(turn) - look[1] * Math.sin(turn), look[0] * Math.sin(turn) + look[1] * Math.cos(turn)];
+      person(b, new Frame([x, ctx.terrainH(x, z), z], f), r);
+    }
   }
 }
 

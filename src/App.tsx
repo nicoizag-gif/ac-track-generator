@@ -902,8 +902,8 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
                 ))}
               </div>
             )}
-            {sd.kind === "wall" && ["mhrow", "busrow", "truckrow"].includes(sd.type) && (
-              <button onClick={() => updDeco(sd.id, { flip: !sd.flip })}>⇄ Dar vuelta los vehículos</button>
+            {sd.kind === "wall" && ["mhrow", "busrow", "truckrow", "carrow", "crowdrow"].includes(sd.type) && (
+              <button onClick={() => updDeco(sd.id, { flip: !sd.flip })}>⇄ {sd.type === "crowdrow" ? "Dar vuelta a la gente" : "Dar vuelta los vehículos"}</button>
             )}
             {sd.kind === "point" && sd.type === "marshal" && (
               <div className="btns">
