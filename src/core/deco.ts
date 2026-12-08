@@ -2,7 +2,7 @@
 import type { LatLng } from "./geo";
 
 export type LinearType = "guardrail" | "tirewall" | "concrete" | "fence" | "pitrow" | "standrow" | "pitlane" | "tirerow" | "tentrow" | "bleacherrow" | "motorhomerow" | "nokerb" | "addkerb" | "noline" | "centerline" | "bank" | "width";
-export type PointType = "marshal" | "tower" | "pothole" | "gantrylight" | "arch" | "bus" | "truck" | "toiletS" | "toiletM" | "toiletL" | "cone" | "motorhome" | "bleacher" | "kartlight" | "tent" | "tirestack" | "grandstand" | "pitbuilding" | "tree" | "trees" | "lighttower" | "billboard";
+export type PointType = "shed" | "ambulance" | "rescue" | "marshal" | "tower" | "pothole" | "gantrylight" | "arch" | "bus" | "truck" | "toiletS" | "toiletM" | "toiletL" | "cone" | "motorhome" | "bleacher" | "kartlight" | "tent" | "tirestack" | "grandstand" | "pitbuilding" | "tree" | "trees" | "lighttower" | "billboard";
 export type ZoneType = "gravel" | "dirt" | "asphalt" | "forest" | "patch";
 
 /** Objeto a lo largo de la pista, entre dos fracciones de vuelta (sentido de carrera). */
@@ -112,6 +112,9 @@ export const CATALOG: CatalogEntry[] = [
   { type: "standrow", kind: "linear", section: "decorativo", label: "Fila de tribunas", icon: "🏟", color: "#5c6bc0", help: "Clic donde empieza la fila y clic donde termina. Se llena de tribunas de 15 m mirando a la pista." },
   { type: "kartlight", kind: "point", section: "decorativo", label: "Semáforo de karting", icon: "🚦", color: "#fdd835", help: "Clic al costado de la línea de largada. Mira solo hacia la pista." },
   { type: "marshal", kind: "point", section: "decorativo", label: "Banderillero", icon: "🧍", color: "#7cb342", help: "Clic donde va (al costado de la pista). Persona con chaleco reflectante y la bandera en alto, mirando a la pista. Después le cambiás el color de la bandera." },
+  { type: "shed", kind: "point", section: "decorativo", label: "Galpón abierto", icon: "🏚", color: "#78909c", help: "Clic donde va. Galpón de columnas con techo de chapa a dos aguas y los costados abiertos, a lo largo de la pista. Después elegís el tamaño. Las columnas tienen colisión." },
+  { type: "ambulance", kind: "point", section: "decorativo", label: "Ambulancia", icon: "🚑", color: "#eceff1", help: "Clic donde va. Queda estacionada a lo largo de la pista; la podés girar a mano. Tiene colisión." },
+  { type: "rescue", kind: "point", section: "decorativo", label: "Camioneta de rescate", icon: "🛻", color: "#c62828", help: "Clic donde va. Camioneta doble cabina con barra de luces y equipo en la caja. Después le cambiás el color. Tiene colisión." },
   { type: "tower", kind: "point", section: "decorativo", label: "Torre de control", icon: "🗼", color: "#90a4ae", help: "Clic donde va. La cabina vidriada mira a la pista. Después elegís el tamaño: chica, mediana o grande." },
   { type: "gantrylight", kind: "point", section: "decorativo", label: "Semáforo de pórtico", icon: "🚥", color: "#fbc02d", help: "Clic al costado de la pista, a la altura de la largada. El brazo sale solo hacia la pista y las luces cuelgan arriba del asfalto. Después podés cambiar el largo del brazo." },
   { type: "arch", kind: "point", section: "decorativo", label: "Arco inflable", icon: "⛩", color: "#1e88e5", help: "Clic en el medio de la calle donde lo querés (por ejemplo la salida de boxes). Queda cruzado sobre el camino. Después le elegís el color, el ancho y le ponés un logo." },

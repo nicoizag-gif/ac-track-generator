@@ -575,6 +575,117 @@ function tubeX(mb: MeshBuilder, fr: Frame, x0: number, x1: number, y: number, z:
   }
 }
 
+/** Galpón abierto: columnas, vigas y techo de chapa a dos aguas (largo sobre X, a lo largo de la pista). */
+function shed(b: Bins, fr: Frame, size: number) {
+  const s = Math.max(1, Math.min(3, Math.round(size)));
+  const L = [10, 18, 30][s - 1], D = [6, 10, 15][s - 1], H = [3.6, 4.6, 6][s - 1];
+  const ridge = H + D * 0.16, ov = 0.5; // cumbrera y alero
+  const M = b.get("metal"), Dk = b.get("dark"), C = b.get("concrete");
+  box(C, fr, -L / 2 - 0.3, -0.3, -D / 2 - 0.3, L / 2 + 0.3, 0.08, D / 2 + 0.3); // platea
+  const bays = Math.max(2, Math.round(L / 5));
+  for (let k = 0; k <= bays; k++) {
+    const x = -L / 2 + (L * k) / bays;
+    for (const z of [-D / 2, D / 2]) {
+      box(Dk, fr, x - 0.12, 0, z - 0.12, x + 0.12, H, z + 0.12); // columna
+      box(b.collision, fr, x - 0.15, -0.5, z - 0.15, x + 0.15, H, z + 0.15);
+    }
+    // cabriada: tensor y dos pares
+    box(M, fr, x - 0.06, H - 0.12, -D / 2, x + 0.06, H, D / 2);
+    for (const sg of [-1, 1]) {
+      const segs = 6;
+      for (let q = 0; q < segs; q++) {
+        const za = (sg * D) / 2 * (1 - q / segs), zb = (sg * D) / 2 * (1 - (q + 1) / segs);
+        const ya = H + (ridge - H) * (q / segs), yb = H + (ridge - H) * ((q + 1) / segs);
+        box(M, fr, x - 0.05, Math.min(ya, yb) - 0.08, Math.min(za, zb), x + 0.05, Math.max(ya, yb), Math.max(za, zb));
+      }
+    }
+  }
+  // vigas de borde
+  for (const z of [-D / 2, D / 2]) box(M, fr, -L / 2, H - 0.25, z - 0.08, L / 2, H, z + 0.08);
+  // techo de chapa: arriba y abajo (se ve desde adentro), con alero
+  for (const sg of [-1, 1]) {
+    const ze = sg * (D / 2 + ov), ye = H - ov * ((ridge - H) / (D / 2));
+    const x0 = -L / 2 - ov, x1 = L / 2 + ov;
+    const A = fr.p(x0, ridge + 0.05, 0), B = fr.p(x1, ridge + 0.05, 0), Cc = fr.p(x0, ye + 0.05, ze), Dd = fr.p(x1, ye + 0.05, ze);
+    const up = fr.d(0, 1, sg * ((ridge - H) / (D / 2)));
+    const uvs: [number, number, number, number] = [0, 0, L / 1.2, D / 2 / 1.2];
+    if (sg > 0) {
+      quad(M, A, B, Cc, Dd, up, uvs);
+      quad(M, B, A, Dd, Cc, fr.d(0, -1, -((ridge - H) / (D / 2))), uvs);
+    } else {
+      quad(M, B, A, Dd, Cc, up, uvs);
+      quad(M, A, B, Cc, Dd, fr.d(0, -1, (ridge - H) / (D / 2)), uvs);
+    }
+  }
+}
+
+/** Ruedas tipo caja de un vehículo (largo sobre X, ancho centrado en Z). */
+function wheels4(b: Bins, fr: Frame, xs: number[], halfW: number, r: number) {
+  for (const x of xs) for (const z of [-halfW, halfW]) box(b.get("dark"), fr, x - r, 0, z - 0.13, x + r, 2 * r, z + 0.13);
+}
+
+/** Ambulancia tipo furgón: cabina, caja alta, franjas rojas, cruces y barra de luces. */
+function ambulance(b: Bins, fr: Frame) {
+  const W = b.get("white"), D = b.get("dark"), R = b.get("red");
+  const hw = 1.0;
+  box(W, fr, -3.0, 0.42, -hw, 1.7, 2.75, hw); // caja sanitaria
+  box(W, fr, 1.7, 0.42, -hw, 2.5, 2.25, hw); // cabina
+  box(W, fr, 2.5, 0.42, -hw, 3.1, 1.2, hw); // trompa
+  quad(D, fr.p(2.51, 2.1, hw - 0.1), fr.p(2.51, 2.1, -hw + 0.1), fr.p(2.51, 1.25, hw - 0.1), fr.p(2.51, 1.25, -hw + 0.1), fr.d(1, 0, 0)); // parabrisas
+  box(D, fr, 3.1, 0.55, -0.7, 3.14, 0.95, 0.7); // parrilla
+  for (const sg of [-1, 1]) {
+    const z = sg * (hw + 0.01);
+    const q = (x0: number, y0: number, x1: number, y1: number, m: ReturnType<Bins["get"]>) =>
+      sg > 0 ? quad(m, fr.p(x0, y1, z), fr.p(x1, y1, z), fr.p(x0, y0, z), fr.p(x1, y0, z), fr.d(0, 0, 1)) : quad(m, fr.p(x1, y1, z), fr.p(x0, y1, z), fr.p(x1, y0, z), fr.p(x0, y0, z), fr.d(0, 0, -1));
+    q(1.8, 1.35, 2.4, 2.1, D); // ventanilla de cabina
+    q(-3.0, 1.15, 3.1, 1.42, R); // franja roja
+    q(-1.4, 1.93, -0.3, 2.22, R); // cruz
+    q(-1.0, 1.55, -0.7, 2.6, R);
+    q(0.4, 1.8, 1.3, 2.4, D); // ventana corrediza
+  }
+  // atrás: puertas y cruz
+  quad(D, fr.p(-3.01, 2.6, -0.02), fr.p(-3.01, 2.6, 0.02), fr.p(-3.01, 0.6, -0.02), fr.p(-3.01, 0.6, 0.02), fr.d(-1, 0, 0));
+  quad(R, fr.p(-3.015, 2.3, 0.4), fr.p(-3.015, 2.3, -0.4), fr.p(-3.015, 2.05, 0.4), fr.p(-3.015, 2.05, -0.4), fr.d(-1, 0, 0));
+  // barra de luces: azul y roja, adelante y atrás
+  const blue = b.get(b.color("#1e5bff", "dark"));
+  box(blue, fr, 1.5, 2.75, -0.8, 1.75, 2.92, -0.05);
+  box(b.get("light"), fr, 1.5, 2.75, 0.05, 1.75, 2.92, 0.8);
+  box(blue, fr, -2.95, 2.75, 0.05, -2.75, 2.9, 0.8);
+  box(b.get("light"), fr, -2.95, 2.75, -0.8, -2.75, 2.9, -0.05);
+  wheels4(b, fr, [-2.1, 2.2], hw, 0.38);
+  box(b.collision, fr, -3.0, 0, -hw, 3.1, 2.75, hw);
+}
+
+/** Camioneta de rescate doble cabina: barra antivuelco con luces ámbar y equipo en la caja. */
+function rescueTruck(b: Bins, fr: Frame, hex: string | undefined) {
+  const body = b.get(b.color(hex ?? "#c62828", "red")), D = b.get("dark"), W = b.get("white");
+  const hw = 0.93;
+  box(body, fr, 1.2, 0.5, -hw, 2.65, 1.12, hw); // capot
+  box(body, fr, -0.6, 0.5, -hw, 1.2, 1.8, hw); // cabina
+  box(body, fr, -2.65, 0.5, -hw, -0.6, 1.05, hw); // caja (piso y laterales)
+  box(D, fr, -2.55, 1.0, -hw + 0.08, -0.65, 1.06, hw - 0.08); // interior de la caja
+  quad(D, fr.p(1.21, 1.7, hw - 0.08), fr.p(1.21, 1.7, -hw + 0.08), fr.p(1.21, 1.18, hw - 0.08), fr.p(1.21, 1.18, -hw + 0.08), fr.d(1, 0, 0)); // parabrisas
+  for (const sg of [-1, 1]) {
+    const z = sg * (hw + 0.01);
+    const q = (x0: number, y0: number, x1: number, y1: number, m: ReturnType<Bins["get"]>) =>
+      sg > 0 ? quad(m, fr.p(x0, y1, z), fr.p(x1, y1, z), fr.p(x0, y0, z), fr.p(x1, y0, z), fr.d(0, 0, 1)) : quad(m, fr.p(x1, y1, z), fr.p(x0, y1, z), fr.p(x1, y0, z), fr.p(x0, y0, z), fr.d(0, 0, -1));
+    q(-0.5, 1.25, 0.3, 1.72, D); // ventanillas
+    q(0.38, 1.25, 1.12, 1.72, D);
+    q(-2.65, 0.78, 2.65, 0.92, W); // franja reflectiva
+  }
+  // barra antivuelco con luces ámbar
+  for (const z of [-hw + 0.1, hw - 0.1]) box(b.get("metal"), fr, -0.95, 1.05, z - 0.04, -0.85, 1.95, z + 0.04);
+  box(b.get("metal"), fr, -0.95, 1.9, -hw + 0.1, -0.85, 1.98, hw - 0.1);
+  box(b.get("orange"), fr, -0.98, 1.98, -0.7, -0.82, 2.12, 0.7);
+  box(b.get(b.color("#ffb300", "orange")), fr, 0.5, 1.8, -0.6, 0.75, 1.92, 0.6); // luces sobre el techo
+  // equipo en la caja: matafuegos, cajón y camilla
+  box(b.get("red"), fr, -1.0, 1.05, -0.75, -0.8, 1.6, -0.55);
+  box(b.get("yellow"), fr, -2.4, 1.05, -0.8, -1.3, 1.45, -0.1);
+  box(b.get("orange"), fr, -2.5, 1.05, 0.1, -0.9, 1.2, 0.75);
+  wheels4(b, fr, [-1.7, 1.75], hw, 0.38);
+  box(b.collision, fr, -2.65, 0, -hw, 2.65, 1.9, hw);
+}
+
 /** Banderillero: persona con chaleco reflectante, brazo derecho en alto con la bandera, mirando a la pista. */
 function marshal(b: Bins, fr: Frame, flagHex: string | undefined, k: number) {
   const pants = b.get("dark"), skin = b.get(b.color("#c69a74", "orange"));
@@ -744,6 +855,15 @@ function buildPoint(b: Bins, ctx: DecoContext, it: PointItem) {
       break;
     case "marshal":
       marshal(b, fr, it.color, it.seed);
+      break;
+    case "shed":
+      shed(b, fr, it.size ?? 2);
+      break;
+    case "ambulance":
+      ambulance(b, fr);
+      break;
+    case "rescue":
+      rescueTruck(b, fr, it.color);
       break;
     case "tower":
       tower(b, fr, it.size ?? 2);

@@ -914,6 +914,23 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
                 <input type="color" title="Otro color" value={sd.color ?? "#17a34a"} onChange={(e) => updDeco(sd.id, { color: e.target.value })} />
               </div>
             )}
+            {sd.kind === "point" && sd.type === "shed" && (
+              <div className="btns">
+                <span>Tamaño:</span>
+                {([[1, "Chico (10×6 m)"], [2, "Mediano (18×10 m)"], [3, "Grande (30×15 m)"]] as const).map(([v, l]) => (
+                  <button key={v} className={(sd.size ?? 2) === v ? "on" : ""} onClick={() => updDeco(sd.id, { size: v })}>{l}</button>
+                ))}
+              </div>
+            )}
+            {sd.kind === "point" && sd.type === "rescue" && (
+              <div className="btns">
+                <span>Color:</span>
+                {([["#c62828", "Roja"], ["#ef6c00", "Naranja"], ["#f5f5f5", "Blanca"], ["#fbc02d", "Amarilla"]] as const).map(([c, l]) => (
+                  <button key={c} className={(sd.color ?? "#c62828") === c ? "on" : ""} onClick={() => updDeco(sd.id, { color: c })}>{l}</button>
+                ))}
+                <input type="color" title="Otro color" value={sd.color ?? "#c62828"} onChange={(e) => updDeco(sd.id, { color: e.target.value })} />
+              </div>
+            )}
             {sd.kind === "point" && sd.type === "tower" && (
               <div className="btns">
                 <span>Tamaño:</span>
