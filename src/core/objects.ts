@@ -275,7 +275,8 @@ function linearPolyline(ctx: DecoContext, it: LinearItem): V3[] {
 }
 
 function buildLinear(b: Bins, ctx: DecoContext, it: LinearItem) {
-  if (it.type === "pitlane") return; // se arma como superficie del terreno (build.ts)
+  // herramientas y superficies: se resuelven en build.ts, acá no se construye nada
+  if (["pitlane", "nokerb", "addkerb", "noline", "centerline", "bank"].includes(it.type)) return;
   buildAlong(b, ctx, it.type, linearPolyline(ctx, it));
 }
 
