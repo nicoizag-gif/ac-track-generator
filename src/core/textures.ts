@@ -111,15 +111,62 @@ export function kerbTexture(c1 = KERB_DEFAULT[0], c2 = KERB_DEFAULT[1]): Rgba {
   });
 }
 
+/**
+ * Pasto realista (repite cada 8 m, 1 px ≈ 8 mm): verde apagado de campo, matas más oscuras,
+ * manchones secos amarillentos, hojitas sueltas y alguna mancha de tierra. Sin saturar.
+ */
+let grassCache: Rgba | null = null;
 export function grassTexture(): Rgba {
-  const S = 512;
-  const n1 = tileNoise(S, 21, [3, 8, 32, 128]);
+  if (!grassCache) grassCache = makeGrass();
+  return { width: grassCache.width, height: grassCache.height, data: grassCache.data.slice() }; // copia: hay quien la modifica
+}
+
+function makeGrass(): Rgba {
+  const S = 1024;
+  const macro = tileNoise(S, 21, [2, 4]); // manchones grandes (seco / verde)
+  const mid = tileNoise(S, 22, [8, 16, 32]); // matas
+  const fine = tileNoise(S, 23, [64, 128]); // textura cercana
   const r = rng(9);
-  return make(S, (x, y) => {
-    const n = n1[y * S + x];
-    const g = (r() - 0.5) * 26;
-    return [58 + n * 40 + g * 0.5, 96 + n * 50 + g, 38 + n * 22 + g * 0.3];
+  // paleta de campo (sRGB): verde vivo, verde oscuro de mata, oliva y pajizo seco
+  const lush: [number, number, number] = [74, 98, 44];
+  const dark: [number, number, number] = [46, 66, 30];
+  const olive: [number, number, number] = [104, 106, 58];
+  const straw: [number, number, number] = [138, 128, 80];
+  const mix = (a: number[], b: number[], t: number) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const sm = (e0: number, e1: number, x: number) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+  const img = make(S, (x, y) => {
+    const k = y * S + x;
+    const dry = sm(0.52, 0.72, macro[k]); // zonas más secas
+    let c = mix(lush, olive, dry * 0.8);
+    c = mix(c, dark, sm(0.45, 0.7, mid[k]) * 0.55); // matas oscuras
+    c = mix(c, straw, sm(0.62, 0.8, macro[k] * 0.6 + mid[k] * 0.4) * 0.35); // pasto seco suelto
+    const f = (fine[k] - 0.5) * 0.35 + (r() - 0.5) * 0.12;
+    return [c[0] * (1 + f), c[1] * (1 + f), c[2] * (1 + f * 0.8)];
   });
+  // hojitas: trazos cortos y finos, más claros o más oscuros, con vuelta en los bordes (repite sin costura)
+  const d = img.data;
+  const put = (px: number, py: number, rgb: number[], a: number) => {
+    const i = ((((py % S) + S) % S) * S + (((px % S) + S) % S)) * 4;
+    d[i] = d[i] * (1 - a) + rgb[0] * a; d[i + 1] = d[i + 1] * (1 - a) + rgb[1] * a; d[i + 2] = d[i + 2] * (1 - a) + rgb[2] * a;
+  };
+  for (let k = 0; k < 90000; k++) {
+    const x0 = r() * S, y0 = r() * S;
+    const ang = r() * Math.PI * 2, len = 4 + r() * 12;
+    const light = r() < 0.55;
+    const tone = light ? (r() < 0.12 ? straw : mix(lush, olive, r() * 0.6).map((v) => v * 1.25)) : dark.map((v) => v * 0.8);
+    const a = 0.25 + r() * 0.35;
+    for (let t = 0; t < len; t++) put(Math.round(x0 + Math.cos(ang) * t), Math.round(y0 + Math.sin(ang) * t), tone, a * (1 - t / len * 0.5));
+  }
+  // tierra que asoma, muy poca
+  for (let k = 0; k < 140; k++) {
+    const cx = r() * S, cy = r() * S, rad = 2 + r() * 5;
+    for (let yy = -rad; yy <= rad; yy++)
+      for (let xx = -rad; xx <= rad; xx++) {
+        const e = Math.hypot(xx, yy) / rad;
+        if (e < 1) put(Math.round(cx + xx), Math.round(cy + yy), [92, 78, 56], 0.45 * (1 - e));
+      }
+  }
+  return img;
 }
 
 export function startLineTexture(): Rgba {
@@ -283,7 +330,8 @@ export function roughGrassTexture(level: number): Rgba {
   const d = img.data;
   for (let k = 0; k < count; k++) {
     const cx = r() * S, cy = r() * S;
-    const rad = 4 + r() * (level >= 3 ? 8 : 6); // 1 px ≈ 1,6 cm → pozos de ~12 a 40 cm
+    const sc = S / 512;
+    const rad = (4 + r() * (level >= 3 ? 8 : 6)) * sc; // pozos de ~12 a 40 cm
     const ry = rad * (0.6 + r() * 0.5);
     for (let y = -Math.ceil(rad) - 2; y <= Math.ceil(rad) + 2; y++)
       for (let x = -Math.ceil(rad) - 2; x <= Math.ceil(rad) + 2; x++) {
