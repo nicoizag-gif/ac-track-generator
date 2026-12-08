@@ -530,6 +530,14 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
     let f0 = pending.f, f1 = loc.f;
     if ((f1 - f0 + 1) % 1 > 0.5) [f0, f1] = [f1, f0]; // siempre el tramo corto
     const lat = (pending.lat + loc.lat) / 2;
+    if (c.type === "width") {
+      const it: LinearItem = { id: uid(), kind: "linear", type: "width", f0, f1, side: 0, offset: 0, width: Math.round(params.roadWidth * 1.5) };
+      setDeco((d) => [...d, it]);
+      setSelDeco(it.id);
+      setPending(null);
+      setStatus(`✔ Tramo con otro ancho (${it.width} m). Ajustalo a la izquierda y generá de nuevo para verlo.`);
+      return;
+    }
     if (c.type === "bank") {
       const it: LinearItem = { id: uid(), kind: "linear", type: "bank", f0, f1, side: 0, offset: 0, angle: 8 };
       setDeco((d) => [...d, it]);
@@ -851,6 +859,16 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
         {sd && (
           <div className="selbox">
             <b>Seleccionado: {catalog(sd.type).icon} {catalog(sd.type).label}</b>
+            {sd.kind === "linear" && sd.type === "width" && (
+              <>
+                <label className="row">
+                  <span>Ancho en el tramo</span>
+                  <input type="range" min={3} max={30} step={0.5} value={sd.width ?? params.roadWidth} onChange={(e) => updDeco(sd.id, { width: +e.target.value })} />
+                  <b>{sd.width ?? params.roadWidth} m</b>
+                </label>
+                <p className="hint">El resto de la pista tiene {params.roadWidth} m. El cambio entra y sale de a poco (de 15 m para arriba, más largo cuanto más cambia) y se agranda o achica para los dos lados por igual. Los pianos, líneas y objetos al costado siguen el borde nuevo.</p>
+              </>
+            )}
             {sd.kind === "linear" && sd.type === "bank" && (
               <>
                 <label className="row">
@@ -967,7 +985,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
                 <b>{sd.spacing ?? 8} m</b>
               </label>
             )}
-            {sd.kind === "linear" && sd.type !== "nokerb" && sd.type !== "addkerb" && sd.type !== "noline" && sd.type !== "centerline" && sd.type !== "bank" && (
+            {sd.kind === "linear" && sd.type !== "nokerb" && sd.type !== "addkerb" && sd.type !== "noline" && sd.type !== "centerline" && sd.type !== "bank" && sd.type !== "width" && (
               <>
                 <label className="row">
                   <span>Distancia al centro</span>

@@ -29,7 +29,8 @@ export function buildAiLine(build: TrackBuild, o: AiLineOptions): AiLine {
   const mod = (i: number) => ((i % n) + n) % n;
   const half = o.roadWidth / 2;
   const margin = o.margin ?? 1.3;
-  const bound = Math.max(0.3, half - margin);
+  const hw = (i: number) => build.halfWidths?.[i] ?? half; // ancho variable por tramos
+  const boundAt = (i: number) => Math.max(0.3, hw(i) - margin);
   const mu = o.grip ?? 1.1;
   const vmax = o.maxSpeed ?? 83;
 
@@ -51,6 +52,7 @@ export function buildAiLine(build: TrackBuild, o: AiLineOptions): AiLine {
       const tx = (a[0] + b[0]) / 2 - cl[i].x, tz = (a[1] + b[1]) / 2 - cl[i].z;
       const target = tx * left[i][0] + tz * left[i][1];
       off[i] += 0.6 * (target - off[i]);
+      const bound = boundAt(i);
       if (off[i] > bound) off[i] = bound;
       if (off[i] < -bound) off[i] = -bound;
     }
@@ -124,7 +126,7 @@ export function buildAiLine(build: TrackBuild, o: AiLineOptions): AiLine {
     acc += seg[i];
   });
   i32(n);
-  const sideHalf = half + o.stripWidth * 0.5;
+  const sideHalf = (i: number) => hw(i) + o.stripWidth * 0.5;
   order.forEach((i, k) => {
     const j = mod(i + 1);
     const dvv = v[j] - v[i];
@@ -137,8 +139,8 @@ export function buildAiLine(build: TrackBuild, o: AiLineOptions): AiLine {
     f32(brake);
     f32((v[i] * v[i]) / Math.max(1, radius[i]) / G); // obsoleteLatG
     f32(radius[i]);
-    f32(sideHalf - off[i]); // sideLeft
-    f32(sideHalf + off[i]); // sideRight
+    f32(sideHalf(i) - off[i]); // sideLeft
+    f32(sideHalf(i) + off[i]); // sideRight
     f32(0); // camber
     f32(1); // direction
     f32(0); f32(1); f32(0); // normal

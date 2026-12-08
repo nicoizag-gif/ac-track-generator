@@ -132,11 +132,12 @@ export const leftOf = (t: V2): V2 => [t[1], -t[0]];
  * Desplaza el lazo lateralmente y corrige pliegues en el lado interno de curvas cerradas
  * (donde el offset es mayor que el radio).
  */
-export function offsetClosed(pts: V2[], tans: V2[], dist: number): V2[] {
+export function offsetClosed(pts: V2[], tans: V2[], dist: number | ArrayLike<number>): V2[] {
   const n = pts.length;
+  const D = (i: number) => (typeof dist === "number" ? dist : dist[i]);
   const out: V2[] = pts.map((p, i) => {
     const l = leftOf(tans[i]);
-    return [p[0] + l[0] * dist, p[1] + l[1] * dist];
+    return [p[0] + l[0] * D(i), p[1] + l[1] * D(i)];
   });
   // Detectar pliegues: segmento que va "hacia atrás" respecto de la tangente
   for (let iter = 0; iter < 60; iter++) {

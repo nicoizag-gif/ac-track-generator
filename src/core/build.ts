@@ -84,6 +84,8 @@ export interface TrackBuild {
     triangles: number;
   };
   warnings: string[];
+  /** semiancho del asfalto en cada punto de la línea central (pincel de ancho) */
+  halfWidths?: number[];
   /** cuán pozeado es el pasto (0..3), va a surfaces.ini */
   grassRough?: number;
   startIndex: number;
@@ -164,11 +166,34 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   hs = hs.map((h) => h - base);
   const demRel = (x: number, z: number) => mean + (demAt(x, z) - mean) * k - base;
 
+  // 2b) Ancho por tramos (pincel de ancho): semiancho en cada punto, con transición suave de ~15 m
+  const halfA = new Float64Array(n).fill(half);
+  for (const it of deco.filter((d): d is LinearItem => d.kind === "linear" && d.type === "width")) {
+    const i0 = Math.round(it.f0 * n) % n, i1 = Math.round(it.f1 * n) % n;
+    const count = (i1 - i0 + n) % n;
+    if (count < 2) continue;
+    const target = Math.max(2, Math.min(40, it.width ?? p.roadWidth)) / 2;
+    // transición: 15 m como mínimo, y más larga cuanto más cambia (unos 4 m por cada metro de cada lado)
+    const rampM = Math.max(15, Math.abs(target - half) * 4);
+    const ramp = Math.max(1, Math.min(Math.round(rampM / SPACING), Math.floor(count / 3)));
+    for (let k = 0; k <= count; k++) {
+      const e = Math.min(k, count - k) / ramp;
+      const f = e >= 1 ? 1 : e * e * (3 - 2 * e);
+      const i = (i0 + k) % n;
+      halfA[i] = halfA[i] + (target - halfA[i]) * f;
+    }
+  }
+  const edgeA = halfA.map((h) => h + p.stripWidth);
+  const maxEdge = Math.max(...edgeA);
+  /** semiancho / borde en el tramo más cercano (q de index.nearest) */
+  const halfOf = (q: { i?: number }) => (q.i !== undefined && q.i >= 0 ? halfA[q.i] : half);
+  const edgeOf = (q: { i?: number }) => (q.i !== undefined && q.i >= 0 ? edgeA[q.i] : edge);
+
   // 3) Offsets laterales
-  const lRoad = offsetClosed(pts, tans, half);
-  const rRoad = offsetClosed(pts, tans, -half);
-  const lEdge = offsetClosed(pts, tans, edge);
-  const rEdge = offsetClosed(pts, tans, -edge);
+  const lRoad = offsetClosed(pts, tans, halfA);
+  const rRoad = offsetClosed(pts, tans, halfA.map((h) => -h));
+  const lEdge = offsetClosed(pts, tans, edgeA);
+  const rEdge = offsetClosed(pts, tans, edgeA.map((e) => -e));
 
   // Pianos: donde el radio es chico (con dilatación de ±8 m)
   const kerb = new Uint8Array(n);
@@ -230,7 +255,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   const bankOff = (i: number, x: number, z: number) => {
     if (!bk[i]) return 0;
     const lat = (x - pts[i][0]) * Lv[i][0] + (z - pts[i][1]) * Lv[i][1];
-    return Math.max(-edge, Math.min(edge, lat)) * bk[i];
+    return Math.max(-edgeA[i], Math.min(edgeA[i], lat)) * bk[i];
   };
   const bh = (i: number, x: number, z: number) => hs[i] + bankOff(i, x, z);
 
@@ -269,11 +294,11 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
     const ii = i, jj = i + 1; // índices de longitud acumulada (para que la UV no salte al cerrar)
-    const segHoles = holes.some((h) => Math.hypot((pts[i][0] + pts[j][0]) / 2 - h.x, (pts[i][1] + pts[j][1]) / 2 - h.z) < h.r + half + SPACING);
+    const segHoles = holes.some((h) => Math.hypot((pts[i][0] + pts[j][0]) / 2 - h.x, (pts[i][1] + pts[j][1]) / 2 - h.z) < h.r + Math.max(halfA[i], halfA[j]) + SPACING);
     if (segHoles) {
       // tramo con pozo: se subdivide en una grilla de ~12 cm y se hunde
       const segLen = Math.hypot(pts[j][0] - pts[i][0], pts[j][1] - pts[i][1]);
-      const NS = Math.ceil((2 * half) / 0.12), NT = Math.max(1, Math.ceil(segLen / 0.12));
+      const NS = Math.ceil((2 * Math.max(halfA[i], halfA[j])) / 0.12), NT = Math.max(1, Math.ceil(segLen / 0.12));
       const cache = new Map<string, number>();
       const P = (si: number, ti: number) => {
         const s0 = si / NS, t0 = ti / NT;
@@ -369,7 +394,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
 
   // 5) Terreno: triangulación de Delaunay con los bordes de la pista
   const index = new SegmentIndex(pts, hs);
-  const QR = edge + 3 + p.blendDistance + 10;
+  const QR = maxEdge + 3 + p.blendDistance + 10;
   // Calle de boxes: polígono + puntos de borde, a la altura de la pista
   type Pit = { poly: V2[]; pts: { x: number; z: number; h: number }[]; center: { x: number; z: number; h: number; t: V2 }[]; total: number };
   const pits: Pit[] = [];
@@ -429,7 +454,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     }
     const dem = demRel(x, z);
     if (!isFinite(q.d)) return dem;
-    const u = q.d - edge;
+    const u = q.d - edgeOf(q);
     if (u <= 0) return q.h;
     const shoulder = q.h - 0.03 * Math.min(u, 3);
     const t = smoothstep((u - 3) / p.blendDistance);
@@ -539,9 +564,9 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     for (let i = 0; i < n; i += step) {
       for (const sgn of [1, -1]) {
         const l = leftOf(tans[i]);
-        const x = pts[i][0] + l[0] * sgn * (edge + rd), z = pts[i][1] + l[1] * sgn * (edge + rd);
+        const x = pts[i][0] + l[0] * sgn * (edgeA[i] + rd), z = pts[i][1] + l[1] * sgn * (edgeA[i] + rd);
         const q = index.nearest(x, z, QR);
-        if (!isFinite(q.d) || Math.abs(q.d - (edge + rd)) > 1.0) continue;
+        if (!isFinite(q.d) || Math.abs(q.d - (edgeOf(q) + rd)) > 1.0) continue;
         if (occupied.has(occKey(x, z))) continue;
         addPt(x, z, terrainH(x, z, q), false);
       }
@@ -551,7 +576,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     for (const q of pp.pts) {
       if (q.x < minX || q.x > maxX || q.z < minZ || q.z > maxZ) continue;
       const nq = index.nearest(q.x, q.z, QR);
-      if (nq.d < edge + 1.2) continue;
+      if (nq.d < edgeOf(nq) + 1.2) continue;
       if (occupied.has(occKey(q.x, q.z))) continue;
       addPt(q.x, q.z, q.h, false);
     }
@@ -567,7 +592,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
         const x = A[0] + ((B[0] - A[0]) * k) / steps, zz = A[1] + ((B[1] - A[1]) * k) / steps;
         if (x < minX || x > maxX || zz < minZ || zz > maxZ) continue;
         const q = index.nearest(x, zz, QR);
-        if (q.d < edge + 1.2) continue;
+        if (q.d < edgeOf(q) + 1.2) continue;
         const key = occKey(x, zz);
         if (occupied.has(key)) continue;
         addPt(x, zz, terrainH(x, zz, q), false);
@@ -587,7 +612,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   for (let z = minZ; z <= maxZ + 1e-6; z += G)
     for (let x = minX; x <= maxX + 1e-6; x += G) {
       const q = index.nearest(x, z, QR);
-      if (q.d < edge + 3) continue; // demasiado cerca del borde de pista
+      if (q.d < edgeOf(q) + 3) continue; // demasiado cerca del borde de pista
       const k = occKey(x, z);
       let near = false;
       const [kx, kz] = k.split(",").map(Number);
@@ -615,8 +640,8 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     const a = tris[t], b = tris[t + 1], c = tris[t + 2];
     const cx = (tx[a] + tx[b] + tx[c]) / 3, cz = (tz[a] + tz[b] + tz[c]) / 3;
     if (isEdge[a] || isEdge[b] || isEdge[c]) {
-      const q = index.nearest(cx, cz, edge + 5);
-      if (q.d < edge + 2 && inRoad(cx, cz)) continue;
+      const q = index.nearest(cx, cz, maxEdge + 5);
+      if (q.d < edgeOf(q) + 2 && inRoad(cx, cz)) continue;
     }
     const surf = zones.length || pits.length || paths.length ? zoneAt(cx, cz) : "grass";
     const key = `${surf}|${Math.floor(cx / CHUNK)},${Math.floor(cz / CHUNK)}`;
@@ -642,7 +667,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     holeMesh.recomputeNormals();
     meshes.push(holeMesh.toMesh("1ROAD_SUB3", "pothole"));
   }
-  const offHoles = holes.filter((h) => index.nearest(h.x, h.z, edge + 30).d > half).length;
+  const offHoles = holes.filter((h) => { const q = index.nearest(h.x, h.z, maxEdge + 30); return q.d > halfOf(q); }).length;
   if (offHoles) warnings.push(`${offHoles === 1 ? "Un pozo quedó" : `${offHoles} pozos quedaron`} afuera del asfalto y no se hizo: ponelo sobre la pista.`);
   // Parches de asfalto: capa apenas arriba de la pista, con superficie propia (menos agarre) y junta de brea
   const patchMbs = { a: new MeshBuilder(), b: new MeshBuilder(), c: new MeshBuilder() };
@@ -653,10 +678,11 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
       // ¿alguna parte cae sobre el asfalto? (vértices y una grilla de 1 m adentro)
       const pc = it.poly.map((q) => proj.toXZ(q));
       const xs0 = pc.map((q) => q[0]), zs0 = pc.map((q) => q[1]);
-      let onRoad = pc.some((q) => index.nearest(q[0], q[1], edge + 30).d < half);
+      const onR = (x: number, z: number) => { const q = index.nearest(x, z, maxEdge + 30); return q.d < halfOf(q); };
+      let onRoad = pc.some((q) => onR(q[0], q[1]));
       for (let x = Math.min(...xs0); x <= Math.max(...xs0) && !onRoad; x += 1)
         for (let z = Math.min(...zs0); z <= Math.max(...zs0) && !onRoad; z += 1)
-          if (pointInPolygon(x, z, pc) && index.nearest(x, z, edge + 30).d < half) onRoad = true;
+          if (pointInPolygon(x, z, pc) && onR(x, z)) onRoad = true;
       if (!onRoad) {
         warnings.push("Un parche de asfalto quedó afuera de la pista y no se dibujó: ponelo sobre el asfalto.");
         continue;
@@ -664,12 +690,13 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     }
     const poly = it.poly.map((q) => proj.toXZ(q));
     const roadY = (x: number, z: number) => {
-      const q = index.nearest(x, z, edge + 10);
-      return q.d < half + 0.02 ? q.h + (q.i >= 0 ? bankOff(q.i, x, z) : 0) + holeDy(x, z) : null;
+      const q = index.nearest(x, z, maxEdge + 10);
+      return q.d < halfOf(q) + 0.02 ? q.h + (q.i >= 0 ? bankOff(q.i, x, z) : 0) + holeDy(x, z) : null;
     };
     /** el parche no sale del asfalto: lo que queda afuera se corre hasta el borde */
     const clampToRoad = (x: number, z: number): V2 => {
-      const q = index.nearest(x, z, edge + 30);
+      const q = index.nearest(x, z, maxEdge + 30);
+      const half = halfOf(q);
       if (q.i < 0 || q.d <= half - 0.03) return [x, z];
       const a = pts[q.i], b = pts[(q.i + 1) % n];
       const cx = a[0] + (b[0] - a[0]) * q.t, cz = a[1] + (b[1] - a[1]) * q.t;
@@ -685,7 +712,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     }
     const xs = poly.map((q) => q[0]), zs = poly.map((q) => q[1]);
     for (let x = Math.min(...xs) + 0.3; x < Math.max(...xs); x += 0.6)
-      for (let z = Math.min(...zs) + 0.3; z < Math.max(...zs); z += 0.6) if (pointInPolygon(x, z, poly) && index.nearest(x, z, edge + 10).d < half - 0.3) P.push([x, z]);
+      for (let z = Math.min(...zs) + 0.3; z < Math.max(...zs); z += 0.6) if (pointInPolygon(x, z, poly)) { const q = index.nearest(x, z, maxEdge + 10); if (q.d < halfOf(q) - 0.3) P.push([x, z]); }
     const dl = new Delaunator(P.flat());
     const ids = new Map<number, number>();
     const vid = (g: number) => {
@@ -699,7 +726,8 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     for (let t = 0; t < dl.triangles.length; t += 3) {
       const [a, b, c] = [dl.triangles[t], dl.triangles[t + 1], dl.triangles[t + 2]];
       const cx = (P[a][0] + P[b][0] + P[c][0]) / 3, cz = (P[a][1] + P[b][1] + P[c][1]) / 3;
-      if (!pointInPolygon(cx, cz, poly) || index.nearest(cx, cz, edge + 10).d > half || [a, b, c].some((g) => roadY(P[g][0], P[g][1]) === null)) continue;
+      const qc = index.nearest(cx, cz, maxEdge + 10);
+      if (!pointInPolygon(cx, cz, poly) || qc.d > halfOf(qc) || [a, b, c].some((g) => roadY(P[g][0], P[g][1]) === null)) continue;
       patchMb.tri(vid(a), vid(b), vid(c), [0, 1, 0]);
     }
     // junta de brea en el contorno
@@ -789,7 +817,8 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
           pts,
           tans,
           proj,
-          edge,
+          edge: maxEdge,
+          edges: edgeA,
           terrainH: (x, z) => terrainH(x, z),
           nearestTrack: (x, z) => {
             const q = index.nearest(x, z, 5000);
@@ -837,13 +866,13 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   };
   const back = (m: number) => si - Math.round(m / SPACING);
   const kart = p.gridType === "kart";
-  const colOff = Math.min(2.0, half * 0.45); // karting: centro de cada columna
+  const colOff = Math.min(2.0, halfA[si] * 0.45); // karting: centro de cada columna
   for (let g = 0; g < p.gridSlots; g++) {
     // autos: intercalados, uno cada 8 m (como F1; la FIA pide mínimo 6 m)
     // karting: intercalada, un kart cada 3 m (en la misma columna quedan a 6 m, el mínimo de la CIK-FIA)
     const dist = kart ? 6 + g * 3 : 10 + g * 8;
     const pole = p.poleSide === "right" ? -1 : 1; // + = izquierda en sentido de carrera
-    const lat = (g % 2 === 0 ? pole : -pole) * (kart ? colOff : half * 0.45);
+    const lat = (g % 2 === 0 ? pole : -pole) * (kart ? colOff : halfA[((back(dist) % n) + n) % n] * 0.45);
     const k = ((back(dist) % n) + n) % n;
     dummies.push({ kind: "dummy", name: `AC_START_${g}`, matrix: dummyMatrix(at(k, lat, 0.5), tans[k]) });
     if (p.gridBoxes !== false) {
@@ -936,7 +965,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
 
   // Goma: franja oscura sobre la trazada de carrera, y frenadas antes de las curvas
   if (p.rubber !== false) {
-    const ai = buildAiLine({ centerline: pts.map((q, i) => ({ x: q[0], y: hs[i], z: q[1] })), startIndex: si } as TrackBuild, { roadWidth: p.roadWidth, stripWidth: p.stripWidth });
+    const ai = buildAiLine({ centerline: pts.map((q, i) => ({ x: q[0], y: hs[i], z: q[1] })), startIndex: si, halfWidths: Array.from(halfA) } as TrackBuild, { roadWidth: p.roadWidth, stripWidth: p.stripWidth });
     const L = ai.points, V = ai.speed, nl = L.length;
     const rub = new MeshBuilder(), skid = new MeshBuilder();
     const W = 1.1; // media franja (las dos huellas de un auto)
@@ -990,16 +1019,16 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   }
   for (let g = 0; g < p.gridSlots && !hasPits; g++) {
     const dist = 10 + p.gridSlots * 8 + 10 + g * 8;
-    const lat = (g % 2 === 0 ? 1 : -1) * half * 0.45;
     const k = ((back(dist) % n) + n) % n;
+    const lat = (g % 2 === 0 ? 1 : -1) * halfA[k] * 0.45;
     dummies.push({ kind: "dummy", name: `AC_PIT_${g}`, matrix: dummyMatrix(at(k, lat, 0.5), tans[k]) });
   }
   {
     const k = ((back(Math.min(250, length * 0.2)) % n) + n) % n;
     dummies.push({ kind: "dummy", name: "AC_HOTLAP_START_0", matrix: dummyMatrix(at(k, 0, 0.5), tans[k]) });
   }
-  dummies.push({ kind: "dummy", name: "AC_TIME_0_L", matrix: dummyMatrix(at(si, edge + 1, 1), tans[si]) });
-  dummies.push({ kind: "dummy", name: "AC_TIME_0_R", matrix: dummyMatrix(at(si, -(edge + 1), 1), tans[si]) });
+  dummies.push({ kind: "dummy", name: "AC_TIME_0_L", matrix: dummyMatrix(at(si, edgeA[si] + 1, 1), tans[si]) });
+  dummies.push({ kind: "dummy", name: "AC_TIME_0_R", matrix: dummyMatrix(at(si, -(edgeA[si] + 1), 1), tans[si]) });
 
   const elevationMax = Math.max(...hs);
   return {
@@ -1020,6 +1049,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     },
     warnings,
     grassRough: p.grassRough ?? 2,
+    halfWidths: Array.from(halfA),
     startIndex: si,
   };
 }

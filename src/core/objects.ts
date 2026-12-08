@@ -16,7 +16,8 @@ export interface DecoContext {
   terrainH: (x: number, z: number) => number;
   /** distancia al eje y dirección (unitaria, XZ) hacia el punto más cercano de la pista */
   nearestTrack: (x: number, z: number) => { d: number; dir: V2 };
-  edge: number; // semiancho de pista + franja
+  edge: number; // semiancho de pista + franja (el mayor, si el ancho cambia)
+  edges?: ArrayLike<number>; // semiancho + franja en cada punto de la pista
 }
 
 function rng(seed: number) {
@@ -262,7 +263,8 @@ function adStrip(mb: MeshBuilder, P: V3[], width: number, y0: number, y1: number
 
 function linearPolyline(ctx: DecoContext, it: LinearItem): V3[] {
   const n = ctx.pts.length;
-  const off = offsetClosed(ctx.pts, ctx.tans, it.side * Math.max(ctx.edge + 0.5, it.offset));
+  const E = ctx.edges;
+  const off = offsetClosed(ctx.pts, ctx.tans, E ? Array.from(E, (e) => it.side * Math.max(e + 0.5, it.offset)) : it.side * Math.max(ctx.edge + 0.5, it.offset));
   const i0 = Math.round(it.f0 * n) % n;
   const i1 = Math.round(it.f1 * n) % n;
   const count = (i1 - i0 + n) % n;
@@ -276,7 +278,7 @@ function linearPolyline(ctx: DecoContext, it: LinearItem): V3[] {
 
 function buildLinear(b: Bins, ctx: DecoContext, it: LinearItem) {
   // herramientas y superficies: se resuelven en build.ts, acá no se construye nada
-  if (["pitlane", "nokerb", "addkerb", "noline", "centerline", "bank"].includes(it.type)) return;
+  if (["pitlane", "nokerb", "addkerb", "noline", "centerline", "bank", "width"].includes(it.type)) return;
   buildAlong(b, ctx, it.type, linearPolyline(ctx, it));
 }
 

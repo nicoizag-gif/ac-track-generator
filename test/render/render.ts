@@ -28,6 +28,8 @@ const deco: any[] = [
   { id: "tw1", kind: "point", type: "tower", ...onT(-40, 22), yaw: null, seed: 3, size: 1 },
   { id: "tw2", kind: "point", type: "tower", ...onT(-10, 24), yaw: null, seed: 4, size: 2 },
   { id: "tw3", kind: "point", type: "tower", ...onT(25, 26), yaw: null, seed: 5, size: 3 },
+  { id: "wd", kind: "linear", type: "width", f0: 0.55, f1: 0.75, side: 0, offset: 0, width: 20 },
+  { id: "wd2", kind: "linear", type: "width", f0: 0.85, f1: 0.92, side: 0, offset: 0, width: 6 },
   { id: "bk", kind: "linear", type: "bank", f0: 0.15, f1: 0.4, side: 0, offset: 0, angle: 10 },
   { id: "cl", kind: "linear", type: "centerline", f0: 0.3, f1: 0.45, side: 0, offset: 0 },
   { id: "n", kind: "linear", type: "noline", f0: 0.03, f1: 0.08, side: 0, offset: 7 },
