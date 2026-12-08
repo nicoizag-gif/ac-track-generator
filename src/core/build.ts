@@ -37,6 +37,8 @@ export interface BuildParams {
   centerLine?: "none" | "solid" | "dashed"; // línea blanca del medio en toda la pista
   grassRough?: number; // pasto: 0 liso, 1 normal, 2 con pozos, 3 muy pozeado
   rubber?: boolean; // goma en la trazada y marcas de frenada (por defecto sí)
+  gridType?: "car" | "kart"; // grilla de autos (intercalada, cada 8 m) o de karting (de a dos, filas cada 6 m)
+  gridLanes?: boolean; // karting: doble línea continua a los costados de cada columna
   terrainMargin: number; // m alrededor del circuito
   terrainSpacing: number; // m entre puntos de la grilla del terreno
   blendDistance: number; // m de transición entre la pista y el terreno real
@@ -833,9 +835,13 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     return [pts[k][0] + l[0] * lateral, hs[k] + lateral * bk[k] + lift, pts[k][1] + l[1] * lateral];
   };
   const back = (m: number) => si - Math.round(m / SPACING);
+  const kart = p.gridType === "kart";
+  const colOff = Math.min(2.0, half * 0.45); // karting: centro de cada columna
   for (let g = 0; g < p.gridSlots; g++) {
-    const dist = 10 + g * 8;
-    const lat = (g % 2 === 0 ? 1 : -1) * half * 0.45;
+    // autos: intercalados, uno cada 8 m (como F1; la FIA pide mínimo 6 m)
+    // karting: de a dos lado a lado, filas cada 6 m (CIK-FIA: mínimo 6 m)
+    const dist = kart ? 6 + Math.floor(g / 2) * 6 : 10 + g * 8;
+    const lat = (g % 2 === 0 ? 1 : -1) * (kart ? colOff : half * 0.45);
     const k = ((back(dist) % n) + n) % n;
     dummies.push({ kind: "dummy", name: `AC_START_${g}`, matrix: dummyMatrix(at(k, lat, 0.5), tans[k]) });
     if (p.gridBoxes !== false) {
@@ -850,10 +856,41 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
         const ic = paint.v(...P(f0, l1), 0, 1, [0, 1, 0]), id = paint.v(...P(f0, l0), 1, 1, [0, 1, 0]);
         paint.quad(ia, ib, ic, id, [0, 1, 0]);
       };
-      rect(2.45, 2.7, -1.45, 1.45);
-      rect(1.5, 2.45, 1.25, 1.45);
-      rect(1.5, 2.45, -1.45, -1.25);
+      if (kart) rect(1.0, 1.12, -0.8, 0.8); // karting: rayita blanca adelante del kart
+      else {
+        rect(2.45, 2.7, -1.45, 1.45);
+        rect(1.5, 2.45, 1.25, 1.45);
+        rect(1.5, 2.45, -1.45, -1.25);
+      }
     }
+  }
+  // karting: doble línea continua a los costados de cada columna, a lo largo de toda la grilla
+  if (kart && p.gridBoxes !== false && p.gridLanes !== false && p.gridSlots > 0) {
+    const rows = Math.ceil(p.gridSlots / 2);
+    const iFront = ((back(6 - 1.5) % n) + n) % n, iBack = ((back(6 + (rows - 1) * 6 + 1.8) % n) + n) % n;
+    const count = (iFront - iBack + n) % n;
+    const LW = 0.08, GAP = 0.1; // ancho de cada línea y separación entre las dos
+    const lineAt = (latC: number) => {
+      for (let q = 0; q < count; q++) {
+        const k = (iBack + q) % n, j = (k + 1) % n;
+        const Pq = (kk: number, lt: number): V3 => {
+          const l = leftOf(tans[kk]);
+          const X = pts[kk][0] + l[0] * lt, Z = pts[kk][1] + l[1] * lt;
+          return [X, bh(kk, X, Z) + holeDy(X, Z) + 0.025, Z];
+        };
+        paint.quad(
+          paint.v(...Pq(k, latC - LW / 2), 0, 0, [0, 1, 0]), paint.v(...Pq(k, latC + LW / 2), 1, 0, [0, 1, 0]),
+          paint.v(...Pq(j, latC - LW / 2), 0, 1, [0, 1, 0]), paint.v(...Pq(j, latC + LW / 2), 1, 1, [0, 1, 0]),
+          [0, 1, 0]
+        );
+      }
+    };
+    for (const col of [colOff, -colOff])
+      for (const sgn of [1, -1]) {
+        const edge0 = col + sgn * 0.95; // costado de la columna
+        lineAt(edge0);
+        lineAt(edge0 + sgn * (LW + GAP));
+      }
   }
   // líneas de inicio y fin del limitador en las calles de boxes
   for (const { c, half } of pitLines) {

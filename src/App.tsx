@@ -1203,6 +1203,18 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
           {colorPair("tireColors", "Colores de gomas", TIRE_DEFAULT)}
           {num("terrainMargin", "Terreno alrededor", 60, 400, 10)}
           {num("gridSlots", "Lugares de grilla", 2, 30, 1, "")}
+          <label className="row">
+            <span>Grilla</span>
+            <select value={params.gridType ?? "car"} onChange={(e) => setParams({ ...params, gridType: e.target.value as "car" | "kart" })}>
+              <option value="car">Autos (intercalada, cada 8 m)</option>
+              <option value="kart">Karting (de a dos, filas cada 6 m)</option>
+            </select>
+          </label>
+          {params.gridType === "kart" && (
+            <label className="check">
+              <input type="checkbox" checked={params.gridLanes !== false} onChange={(e) => setParams({ ...params, gridLanes: e.target.checked })} /> Doble línea continua a los costados
+            </label>
+          )}
           <label className="check">
             <input type="checkbox" checked={params.gridBoxes !== false} onChange={(e) => setParams({ ...params, gridBoxes: e.target.checked })} /> Pintar cajones de largada
           </label>

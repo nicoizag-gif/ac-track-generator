@@ -32,7 +32,7 @@ const deco: any[] = [
   { id: "cl", kind: "linear", type: "centerline", f0: 0.3, f1: 0.45, side: 0, offset: 0 },
   { id: "n", kind: "linear", type: "noline", f0: 0.03, f1: 0.08, side: 0, offset: 7 },
 ];
-const params = { ...DEFAULT_PARAMS, kerbRadius: 400, kerbHeight: 0, centerLine: "dashed", grassRough: 2, kerbColors: ["#1565c0", "#ffffff"], tireColors: ["#1e4fd8", "#f2f2f2"] } as any;
+const params = { ...DEFAULT_PARAMS, kerbRadius: 400, kerbHeight: 0, centerLine: "none", grassRough: 2, gridType: "kart", gridSlots: 12, kerbColors: ["#1565c0", "#ffffff"], tireColors: ["#1e4fd8", "#f2f2f2"] } as any;
 const b = buildTrack(ctrl, new FunctionDem(() => 10), params, deco);
 const q = new URLSearchParams(location.search);
 const v = (k: string, d: number[]) => (q.get(k) ?? d.join(",")).split(",").map(Number);
