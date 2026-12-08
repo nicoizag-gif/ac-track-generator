@@ -1210,6 +1210,13 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
               <option value="kart">Karting (intercalada, cada 3 m)</option>
             </select>
           </label>
+          <label className="row">
+            <span>Primer cajón</span>
+            <select value={params.poleSide ?? "left"} onChange={(e) => setParams({ ...params, poleSide: e.target.value as "left" | "right" })}>
+              <option value="left">A la izquierda</option>
+              <option value="right">A la derecha</option>
+            </select>
+          </label>
           {params.gridType === "kart" && (
             <label className="check">
               <input type="checkbox" checked={params.gridLanes !== false} onChange={(e) => setParams({ ...params, gridLanes: e.target.checked })} /> Doble línea continua a los costados

@@ -39,6 +39,7 @@ export interface BuildParams {
   rubber?: boolean; // goma en la trazada y marcas de frenada (por defecto sí)
   gridType?: "car" | "kart"; // grilla de autos (intercalada, cada 8 m) o de karting (intercalada, cada 3 m)
   gridLanes?: boolean; // karting: doble línea continua a los costados de cada columna
+  poleSide?: "left" | "right"; // de qué lado larga el primero (por defecto izquierda)
   terrainMargin: number; // m alrededor del circuito
   terrainSpacing: number; // m entre puntos de la grilla del terreno
   blendDistance: number; // m de transición entre la pista y el terreno real
@@ -841,7 +842,8 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     // autos: intercalados, uno cada 8 m (como F1; la FIA pide mínimo 6 m)
     // karting: intercalada, un kart cada 3 m (en la misma columna quedan a 6 m, el mínimo de la CIK-FIA)
     const dist = kart ? 6 + g * 3 : 10 + g * 8;
-    const lat = (g % 2 === 0 ? 1 : -1) * (kart ? colOff : half * 0.45);
+    const pole = p.poleSide === "right" ? -1 : 1; // + = izquierda en sentido de carrera
+    const lat = (g % 2 === 0 ? pole : -pole) * (kart ? colOff : half * 0.45);
     const k = ((back(dist) % n) + n) % n;
     dummies.push({ kind: "dummy", name: `AC_START_${g}`, matrix: dummyMatrix(at(k, lat, 0.5), tans[k]) });
     if (p.gridBoxes !== false) {
