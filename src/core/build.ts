@@ -37,7 +37,7 @@ export interface BuildParams {
   centerLine?: "none" | "solid" | "dashed"; // línea blanca del medio en toda la pista
   grassRough?: number; // pasto: 0 liso, 1 normal, 2 con pozos, 3 muy pozeado
   rubber?: boolean; // goma en la trazada y marcas de frenada (por defecto sí)
-  gridType?: "car" | "kart"; // grilla de autos (intercalada, cada 8 m) o de karting (de a dos, filas cada 6 m)
+  gridType?: "car" | "kart"; // grilla de autos (intercalada, cada 8 m) o de karting (intercalada, cada 3 m)
   gridLanes?: boolean; // karting: doble línea continua a los costados de cada columna
   terrainMargin: number; // m alrededor del circuito
   terrainSpacing: number; // m entre puntos de la grilla del terreno
@@ -839,8 +839,8 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   const colOff = Math.min(2.0, half * 0.45); // karting: centro de cada columna
   for (let g = 0; g < p.gridSlots; g++) {
     // autos: intercalados, uno cada 8 m (como F1; la FIA pide mínimo 6 m)
-    // karting: de a dos lado a lado, filas cada 6 m (CIK-FIA: mínimo 6 m)
-    const dist = kart ? 6 + Math.floor(g / 2) * 6 : 10 + g * 8;
+    // karting: intercalada, un kart cada 3 m (en la misma columna quedan a 6 m, el mínimo de la CIK-FIA)
+    const dist = kart ? 6 + g * 3 : 10 + g * 8;
     const lat = (g % 2 === 0 ? 1 : -1) * (kart ? colOff : half * 0.45);
     const k = ((back(dist) % n) + n) % n;
     dummies.push({ kind: "dummy", name: `AC_START_${g}`, matrix: dummyMatrix(at(k, lat, 0.5), tans[k]) });
@@ -866,8 +866,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   }
   // karting: doble línea continua a los costados de cada columna, a lo largo de toda la grilla
   if (kart && p.gridBoxes !== false && p.gridLanes !== false && p.gridSlots > 0) {
-    const rows = Math.ceil(p.gridSlots / 2);
-    const iFront = ((back(6 - 1.5) % n) + n) % n, iBack = ((back(6 + (rows - 1) * 6 + 1.8) % n) + n) % n;
+    const iFront = ((back(6 - 1.5) % n) + n) % n, iBack = ((back(6 + (p.gridSlots - 1) * 3 + 1.8) % n) + n) % n;
     const count = (iFront - iBack + n) % n;
     const LW = 0.08, GAP = 0.1; // ancho de cada línea y separación entre las dos
     const lineAt = (latC: number) => {

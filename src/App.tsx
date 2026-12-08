@@ -1207,7 +1207,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
             <span>Grilla</span>
             <select value={params.gridType ?? "car"} onChange={(e) => setParams({ ...params, gridType: e.target.value as "car" | "kart" })}>
               <option value="car">Autos (intercalada, cada 8 m)</option>
-              <option value="kart">Karting (de a dos, filas cada 6 m)</option>
+              <option value="kart">Karting (intercalada, cada 3 m)</option>
             </select>
           </label>
           {params.gridType === "kart" && (
