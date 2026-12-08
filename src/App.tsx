@@ -530,13 +530,13 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
     let f0 = pending.f, f1 = loc.f;
     if ((f1 - f0 + 1) % 1 > 0.5) [f0, f1] = [f1, f0]; // siempre el tramo corto
     const lat = (pending.lat + loc.lat) / 2;
-    if (c.type === "nokerb" || c.type === "addkerb" || c.type === "noline") {
+    if (c.type === "nokerb" || c.type === "addkerb" || c.type === "noline" || c.type === "centerline") {
       const both = Math.abs(lat) < params.roadWidth / 4;
       const it: LinearItem = { id: uid(), kind: "linear", type: c.type, f0, f1, side: both ? 0 : lat >= 0 ? 1 : -1, offset: edgeDist - params.stripWidth / 2 };
       setDeco((d) => [...d, it]);
       setSelDeco(it.id);
       setPending(null);
-      setStatus(`✔ Tramo ${c.type === "addkerb" ? "con piano" : c.type === "noline" ? "sin línea blanca" : "sin piano"} (${both ? "los dos lados" : lat >= 0 ? "lado izquierdo" : "lado derecho"}). Generá de nuevo para verlo.`);
+      setStatus(`✔ Tramo ${c.type === "addkerb" ? "con piano" : c.type === "noline" ? "sin línea blanca" : c.type === "centerline" ? "con línea del medio" : "sin piano"}${c.type === "centerline" ? "" : ` (${both ? "los dos lados" : lat >= 0 ? "lado izquierdo" : "lado derecho"})`}. Generá de nuevo para verlo.`);
       return;
     }
     const it: LinearItem = { id: uid(), kind: "linear", type: c.type as LinearItem["type"], f0, f1, side: lat >= 0 ? 1 : -1, offset: Math.min(120, Math.max(c.type === "pitlane" ? edgeDist + PIT_WIDTH / 2 + 3 : edgeDist + 1, Math.round(Math.abs(lat)))) };
@@ -843,6 +843,13 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
         {sd && (
           <div className="selbox">
             <b>Seleccionado: {catalog(sd.type).icon} {catalog(sd.type).label}</b>
+            {sd.kind === "linear" && sd.type === "centerline" && (
+              <div className="btns">
+                <span>Línea:</span>
+                <button className={!sd.dashed ? "on" : ""} onClick={() => updDeco(sd.id, { dashed: false })}>Continua</button>
+                <button className={sd.dashed ? "on" : ""} onClick={() => updDeco(sd.id, { dashed: true })}>Punteada</button>
+              </div>
+            )}
             {sd.kind === "linear" && (sd.type === "nokerb" || sd.type === "addkerb" || sd.type === "noline") && (
               <div className="btns">
                 <span>Lado:</span>
@@ -917,7 +924,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
                 <b>{sd.spacing ?? 8} m</b>
               </label>
             )}
-            {sd.kind === "linear" && sd.type !== "nokerb" && sd.type !== "addkerb" && sd.type !== "noline" && (
+            {sd.kind === "linear" && sd.type !== "nokerb" && sd.type !== "addkerb" && sd.type !== "noline" && sd.type !== "centerline" && (
               <>
                 <label className="row">
                   <span>Distancia al centro</span>
@@ -1125,6 +1132,14 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
             <span>Altura de pianos</span>
             <input type="range" min={0} max={20} step={1} value={params.kerbHeight ?? 0} onChange={(e) => setParams({ ...params, kerbHeight: +e.target.value })} />
             <b>{(params.kerbHeight ?? 0) === 0 ? "planos" : `${params.kerbHeight} cm`}</b>
+          </label>
+          <label className="row">
+            <span>Línea del medio</span>
+            <select value={params.centerLine ?? "none"} onChange={(e) => setParams({ ...params, centerLine: e.target.value as BuildParams["centerLine"] })}>
+              <option value="none">No</option>
+              <option value="solid">Continua (toda la pista)</option>
+              <option value="dashed">Punteada (toda la pista)</option>
+            </select>
           </label>
           <label className="check">
             <input type="checkbox" checked={!!params.edgeAsphalt} onChange={(e) => setParams({ ...params, edgeAsphalt: e.target.checked })} /> Asfalto afuera de la línea blanca

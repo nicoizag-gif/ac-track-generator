@@ -33,6 +33,7 @@ export interface BuildParams {
   kerbRadius: number; // radio por debajo del cual se ponen pianos, m
   kerbHeight?: number; // altura de los pianos, cm (0 = planos)
   edgeAsphalt?: boolean; // asfalto afuera de la línea blanca (por defecto no: pasto)
+  centerLine?: "none" | "solid" | "dashed"; // línea blanca del medio en toda la pista
   terrainMargin: number; // m alrededor del circuito
   terrainSpacing: number; // m entre puntos de la grilla del terreno
   blendDistance: number; // m de transición entre la pista y el terreno real
@@ -804,6 +805,37 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     const ia = paint.v(...P(0.3, half), 0, 0, [0, 1, 0]), ib = paint.v(...P(0.3, -half), 1, 0, [0, 1, 0]);
     const ic = paint.v(...P(-0.3, half), 0, 1, [0, 1, 0]), id = paint.v(...P(-0.3, -half), 1, 1, [0, 1, 0]);
     paint.quad(ia, ib, ic, id, [0, 1, 0]);
+  }
+  // línea blanca del medio: en toda la pista (parámetro) y/o por tramos (pincel)
+  {
+    const CW = 0.12, DASH = 3, GAP = 3; // ancho y largo de los trazos (m)
+    const runs: { i0: number; count: number; dashed: boolean }[] = [];
+    if (p.centerLine && p.centerLine !== "none") runs.push({ i0: 0, count: n, dashed: p.centerLine === "dashed" });
+    for (const it of deco.filter((d): d is LinearItem => d.kind === "linear" && d.type === "centerline")) {
+      const i0 = Math.round(it.f0 * n) % n, i1 = Math.round(it.f1 * n) % n;
+      runs.push({ i0, count: (i1 - i0 + n) % n, dashed: !!it.dashed });
+    }
+    const pt = (k: number, t: number, lat: number): V3 => {
+      const j = (k + 1) % n;
+      const x = pts[k][0] + (pts[j][0] - pts[k][0]) * t, z = pts[k][1] + (pts[j][1] - pts[k][1]) * t;
+      const tx = tans[k][0] + (tans[j][0] - tans[k][0]) * t, tz = tans[k][1] + (tans[j][1] - tans[k][1]) * t;
+      const l = Math.hypot(tx, tz) || 1;
+      const X = x - (tz / l) * lat, Z = z + (tx / l) * lat;
+      return [X, hs[k] + (hs[j] - hs[k]) * t + holeDy(X, Z) + 0.02, Z];
+    };
+    for (const r of runs)
+      for (let q = 0; q < r.count; q++) {
+        const k = (r.i0 + q) % n, j = (k + 1) % n;
+        const d0 = cum[k], d1 = cum[k + 1];
+        // trozos de 0,5 m para que la línea siga la pista (y respete los cortes de la punteada)
+        const steps = Math.max(1, Math.ceil((d1 - d0) / 0.5));
+        for (let st = 0; st < steps; st++) {
+          const ta = st / steps, tb = (st + 1) / steps;
+          if (r.dashed && (d0 + (d1 - d0) * ((ta + tb) / 2)) % (DASH + GAP) > DASH) continue;
+          const A = pt(k, ta, CW / 2), B = pt(k, ta, -CW / 2), C = pt(k, tb, CW / 2), D = pt(k, tb, -CW / 2);
+          paint.quad(paint.v(...A, 0, 0, [0, 1, 0]), paint.v(...B, 1, 0, [0, 1, 0]), paint.v(...C, 0, 1, [0, 1, 0]), paint.v(...D, 1, 1, [0, 1, 0]), [0, 1, 0]);
+        }
+      }
   }
   if (!paint.empty) meshes.push(paint.toMesh("PAINT_LINES", "white", { castShadows: false }));
   // Boxes: en las calles de boxes (dibujadas o automáticas); si no hay, fila detrás de la grilla

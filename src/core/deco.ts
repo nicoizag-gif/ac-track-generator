@@ -1,7 +1,7 @@
 // Decoración del circuito: tipos y catálogo.
 import type { LatLng } from "./geo";
 
-export type LinearType = "guardrail" | "tirewall" | "concrete" | "fence" | "pitrow" | "standrow" | "pitlane" | "tirerow" | "tentrow" | "bleacherrow" | "motorhomerow" | "nokerb" | "addkerb" | "noline";
+export type LinearType = "guardrail" | "tirewall" | "concrete" | "fence" | "pitrow" | "standrow" | "pitlane" | "tirerow" | "tentrow" | "bleacherrow" | "motorhomerow" | "nokerb" | "addkerb" | "noline" | "centerline";
 export type PointType = "pothole" | "gantrylight" | "arch" | "bus" | "truck" | "toiletS" | "toiletM" | "toiletL" | "cone" | "motorhome" | "bleacher" | "kartlight" | "tent" | "tirestack" | "grandstand" | "pitbuilding" | "tree" | "trees" | "lighttower" | "billboard";
 export type ZoneType = "gravel" | "dirt" | "asphalt" | "forest" | "patch";
 
@@ -14,6 +14,7 @@ export interface LinearItem {
   f1: number;
   side: 1 | -1 | 0; // 1 = izquierda, -1 = derecha (según el sentido de carrera), 0 = ambos (goma / pincel de pianos)
   offset: number; // metros desde el eje de la pista
+  dashed?: boolean; // línea del medio: punteada
 }
 
 export interface PointItem {
@@ -144,6 +145,7 @@ export const CATALOG: CatalogEntry[] = [
 ];
 
 CATALOG.push({ type: "addkerb", kind: "linear", section: "herramienta", label: "Pincel de pianos", icon: "🖌", color: "#ffeb3b", help: "Clic donde empieza y clic donde termina el tramo CON piano. Clic sobre el borde de un lado pinta ese lado; clic en el medio del asfalto pinta los dos." });
+CATALOG.push({ type: "centerline", kind: "linear", section: "herramienta", label: "Pincel de línea del medio", icon: "〰", color: "#ffffff", help: "Clic donde empieza y clic donde termina el tramo con línea blanca en el medio de la pista. Después elegís si es continua o punteada." });
 CATALOG.push({ type: "noline", kind: "linear", section: "herramienta", label: "Goma de borrar líneas", icon: "🧼", color: "#e0e0e0", help: "Clic donde empieza y clic donde termina el tramo SIN línea blanca de borde. Clic sobre el borde de un lado borra ese lado; clic en el medio del asfalto borra los dos." });
 CATALOG.push({ type: "nokerb", kind: "linear", section: "herramienta", label: "Goma de borrar pianos", icon: "🧽", color: "#ff5252", help: "Clic donde empieza y clic donde termina el tramo SIN piano. Clic sobre el piano de un lado borra ese lado; clic en el medio del asfalto borra los dos." });
 
