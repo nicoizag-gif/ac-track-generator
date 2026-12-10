@@ -19,7 +19,7 @@ import {
 } from "./path";
 import { pointInPolygon, SegmentIndex } from "./spatial";
 import { MeshBuilder } from "./mesh";
-import { PIT_LIMIT_DEFAULT, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type PointItem, type ZoneItem, type ZoneType } from "./deco";
+import { decoExtent, PIT_LIMIT_DEFAULT, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type PointItem, type ZoneItem, type ZoneType } from "./deco";
 import { buildDecoration } from "./objects";
 import { buildAiLine } from "./ailine";
 import { KERB_DEFAULT, TIRE_DEFAULT, kerbTexture, roughGrassTexture, tiresTexture, type Rgba } from "./textures";
@@ -464,12 +464,31 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     return shoulder * (1 - t) + dem * t;
   };
 
+  // el terreno cubre la pista y también todo lo que pusiste (calles, muros, zonas, objetos), más el margen elegido
+  const extentXZ = decoExtent(deco).map((q) => proj.toXZ(q));
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  for (const q of pts) {
+  for (const q of [...pts, ...extentXZ]) {
     minX = Math.min(minX, q[0]); maxX = Math.max(maxX, q[0]);
     minZ = Math.min(minZ, q[1]); maxZ = Math.max(maxZ, q[1]);
   }
   minX -= p.terrainMargin; maxX += p.terrainMargin; minZ -= p.terrainMargin; maxZ += p.terrainMargin;
+  // celdas de 50 m "importantes" (cerca de calles/objetos): ahí el terreno va con detalle aunque estén lejos de la pista
+  const busy = new Set<string>();
+  {
+    const mark = (x: number, z: number) => {
+      const cx = Math.floor(x / 50), cz = Math.floor(z / 50);
+      for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) busy.add(`${cx + a},${cz + b}`);
+    };
+    for (const d of deco) {
+      if (d.kind !== "path" && d.kind !== "wall") continue;
+      const P = d.pts.map((q) => proj.toXZ(q));
+      for (let i = 0; i < P.length - 1; i++) {
+        const L = Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]), m = Math.max(1, Math.ceil(L / 25));
+        for (let k = 0; k <= m; k++) mark(P[i][0] + ((P[i + 1][0] - P[i][0]) * k) / m, P[i][1] + ((P[i + 1][1] - P[i][1]) * k) / m);
+      }
+    }
+    for (const q of extentXZ) mark(q[0], q[1]);
+  }
 
   const tx: number[] = [], tz: number[] = [], th: number[] = [];
   const isEdge: boolean[] = [];
@@ -616,11 +635,20 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     return "grass";
   };
 
-  // Grilla regular
+  // Grilla regular (más espaciada lejos de la pista y de lo que pusiste, para que no pese de más)
   const G = p.terrainSpacing;
-  for (let z = minZ; z <= maxZ + 1e-6; z += G)
-    for (let x = minX; x <= maxX + 1e-6; x += G) {
+  let iz = 0;
+  for (let z = minZ; z <= maxZ + 1e-6; z += G, iz++) {
+    let ix = 0;
+    for (let x = minX; x <= maxX + 1e-6; x += G, ix++) {
       const q = index.nearest(x, z, QR);
+      const far = !isFinite(q.d) || q.d > 250;
+      if (far && !busy.has(`${Math.floor(x / 50)},${Math.floor(z / 50)}`)) {
+        const dTrack = isFinite(q.d) ? q.d : 1e9;
+        const step = dTrack > 600 ? 6 : 3; // cada 3 (o 6) puntos de la grilla
+        const border = ix === 0 || iz === 0 || x + G > maxX + 1e-6 || z + G > maxZ + 1e-6; // el borde del terreno queda completo
+        if (!border && (ix % step || iz % step)) continue;
+      }
       if (q.d < edgeOf(q) + 3) continue; // demasiado cerca del borde de pista
       const k = occKey(x, z);
       let near = false;
@@ -629,6 +657,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
       if (near) continue;
       addPt(x, z, terrainH(x, z, q), false);
     }
+  }
 
   const coords = new Float64Array(tx.length * 2);
   for (let i = 0; i < tx.length; i++) {

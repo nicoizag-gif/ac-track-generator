@@ -6,7 +6,7 @@ import { AdEditor } from "./app/AdEditor";
 import { KERB_DEFAULT, TIRE_DEFAULT } from "./core/textures";
 import { adPlacement, fractionOnWall, locateOnLine, pointOnLine, spanOnLine } from "./app/adPlace";
 import { MapEditor, type CtrlPoint, type DecoShape } from "./app/MapEditor";
-import { AD_WALLS, CATALOG, catalog, type ZoneItem, PIT_LIMIT_DEFAULT, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type PointItem, type WallItem } from "./core/deco";
+import { AD_WALLS, CATALOG, catalog, decoExtent, type ZoneItem, PIT_LIMIT_DEFAULT, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type PointItem, type WallItem } from "./core/deco";
 import { Preview3D, type PreviewHandle } from "./app/Preview3D";
 import { chainWays, fetchRaceways, geocode, routeBetween, simplify, type OsmWay } from "./app/services";
 import { buildTrack, DEFAULT_PARAMS, type BuildParams, type TrackBuild } from "./core/build";
@@ -716,7 +716,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
         setStatus(`Variante ${k + 1}/${chosen.length}: ${pr.name}… (bajando elevación y armando geometría)`);
         const pathLL = await expandProject(pr.points!);
         const prm = { ...DEFAULT_PARAMS, ...pr.params };
-        const dem = await loadDemFor(pathLL, prm.terrainMargin);
+        const dem = await loadDemFor([...pathLL, ...decoExtent(pr.deco ?? [])], prm.terrainMargin);
         const st = pr.points!.find((q) => q.id === pr.startId);
         const b = buildTrack(pathLL, dem, { ...prm, startNear: st ? { lat: st.lat, lng: st.lng } : null }, pr.deco ?? []);
         let id = slugify(pr.name ?? `variante_${k + 1}`);
@@ -746,7 +746,9 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
     if (expanded.length < 3) return setStatus("Poné al menos 3 puntos.");
     setBusy(true);
     try {
-      const lats = expanded.map((p) => p.lat), lngs = expanded.map((p) => p.lng);
+      // la elevación cubre la pista y todo lo que pusiste (calles, muros, zonas, objetos)
+      const all = [...expanded, ...decoExtent(deco)];
+      const lats = all.map((p) => p.lat), lngs = all.map((p) => p.lng);
       const pad = (params.terrainMargin + 80) / 111320;
       const padLng = pad / Math.cos((lats[0] * Math.PI) / 180);
       const bbox = { south: Math.min(...lats) - pad, north: Math.max(...lats) + pad, west: Math.min(...lngs) - padLng, east: Math.max(...lngs) + padLng };
@@ -1298,7 +1300,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
           </label>
           {colorPair("kerbColors", "Colores de pianos", KERB_DEFAULT)}
           {colorPair("tireColors", "Colores de gomas", TIRE_DEFAULT)}
-          {num("terrainMargin", "Terreno alrededor", 60, 400, 10)}
+          {num("terrainMargin", "Terreno alrededor", 60, 1500, 10)}
           {num("gridSlots", "Lugares de grilla", 2, 30, 1, "")}
           <label className="row">
             <span>Grilla</span>

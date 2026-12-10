@@ -180,3 +180,14 @@ export function pitLateral(s: number, total: number, offset: number, edge: numbe
   const k = Math.max(0, Math.min(1, t));
   return minLat + (full - minLat) * k * k * (3 - 2 * k);
 }
+
+/** Todos los puntos del mapa que usa la decoración (calles, muros, zonas y objetos sueltos): el terreno tiene que cubrirlos. */
+export function decoExtent(deco: DecoItem[]): LatLng[] {
+  const out: LatLng[] = [];
+  for (const d of deco) {
+    if (d.kind === "path" || d.kind === "wall") out.push(...d.pts);
+    else if (d.kind === "zone") out.push(...d.poly);
+    else if (d.kind === "point") out.push({ lat: d.lat, lng: d.lng });
+  }
+  return out;
+}
