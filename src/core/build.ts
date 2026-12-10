@@ -817,6 +817,11 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     const overlay = new Map<string, { mb: MeshBuilder; name: string; mat: string }>();
     const pkerb = new MeshBuilder(), pline = new MeshBuilder();
     const khP = (p.kerbHeight ?? 0) / 100, LIP = 0.01;
+    /** ¿el punto está sobre la pista principal (asfalto, pianos o banquina)? */
+    const onTrack = (x: number, z: number) => {
+      const q = index.nearest(x, z, maxEdge + 5);
+      return q.i >= 0 && q.d < edgeOf(q) + 0.1;
+    };
     pathDecos.forEach((pd, pi) => {
       const C = pd.center, nC = C.length;
       // asfalto (o la superficie de cada tramo) apenas arriba del terreno, con el borde recto
@@ -826,8 +831,16 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
         if (!o) overlay.set(key, (o = { mb: new MeshBuilder(), name: `1${physName(surf)}_PATH${overlay.size}`, mat: matName(surf) }));
         for (let i = a; i < b; i++) {
           const j = i + 1;
+          // en celdas a lo ancho: donde la calle cruza la pista, la pista manda y la calle no se pone encima
+          const COLS = 6;
+          const at = (k: number, f: number): V2 => [pd.left[k][0] + (pd.right[k][0] - pd.left[k][0]) * f, pd.left[k][1] + (pd.right[k][1] - pd.left[k][1]) * f];
           const v = (q: V2, h: number) => o!.mb.v(q[0], h + 0.006, q[1], q[0] / 8, q[1] / 8);
-          o.mb.quad(v(pd.left[i], C[i].h), v(pd.right[i], C[i].h), v(pd.left[j], C[j].h), v(pd.right[j], C[j].h), [0, 1, 0]);
+          for (let cI = 0; cI < COLS; cI++) {
+            const f0 = cI / COLS, f1 = (cI + 1) / COLS;
+            const A = at(i, f0), B = at(i, f1), Cq = at(j, f0), Dq = at(j, f1);
+            if (onTrack((A[0] + B[0] + Cq[0] + Dq[0]) / 4, (A[1] + B[1] + Cq[1] + Dq[1]) / 4)) continue;
+            o.mb.quad(v(A, C[i].h), v(B, C[i].h), v(Cq, C[j].h), v(Dq, C[j].h), [0, 1, 0]);
+          }
         }
       }
       // dónde van pianos: en toda la calle o sólo en las curvas (y después pinceles/gomas de esta calle)
@@ -873,6 +886,8 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
         };
         for (let i = 0; i < nC - 1; i++) {
           const j = i + 1;
+          const mid = E(i, PATH_KW / 2), midj = E(j, PATH_KW / 2);
+          if (onTrack((mid[0] + midj[0]) / 2, (mid[1] + midj[1]) / 2) || onTrack(...E(i, 0)) || onTrack(...E(j, 0))) continue;
           if (ks[i] && ks[j]) {
             // piano: escaloncito de 1 cm del lado del asfalto + la altura elegida, y baja al pasto
             const full = (k: number) => (ks[Math.max(0, k - 1)] && ks[Math.min(nC - 1, k + 1)] ? 1 : 0);
