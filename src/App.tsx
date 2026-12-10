@@ -538,17 +538,55 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
           const q = locateOnLine(d.pts, p, geo.proj);
           if (q.d < Math.max(d.width / 2 + 3, mpp) && (!best || q.d < best.d)) best = { id: d.id, f: q.f, lat: q.lat, d: q.d, half: d.width / 2 };
         }
-      const onPath = best && best.d < Math.abs(tr.lat) && (!pending || pending.pathId === best.id);
-      if (onPath || pending?.pathId) {
-        const b2 = onPath ? best! : (() => { const d = deco.find((x) => x.id === pending!.pathId) as PathItem; const q = locateOnLine(d.pts, p, geo.proj); return { id: d.id, f: q.f, lat: q.lat, d: q.d, half: d.width / 2 }; })();
-        if (!pending) { setPending({ f: b2.f, lat: b2.lat, ll: p, pathId: b2.id }); setStatus("Inicio marcado sobre la calle ✔. Ahora hacé clic donde termina (sobre la misma calle)."); return; }
-        const lat2 = (pending.lat + b2.lat) / 2;
-        const both = Math.abs(lat2) < b2.half / 2;
-        const it: LinearItem = { id: uid(), kind: "linear", type: c.type, f0: Math.min(pending.f, b2.f), f1: Math.max(pending.f, b2.f), side: both ? 0 : lat2 >= 0 ? 1 : -1, offset: 0, pathId: b2.id };
+      const onPath = !!best && best.d < Math.abs(tr.lat);
+      const what = c.type === "addkerb" ? "con piano" : c.type === "noline" ? "sin línea blanca" : "sin piano";
+      const sideOf = (lat: number, half: number): 1 | -1 | 0 => (Math.abs(lat) < half / 2 ? 0 : lat >= 0 ? 1 : -1);
+      const sideTxt = (sd: number) => (sd === 0 ? "los dos lados" : sd > 0 ? "lado izquierdo" : "lado derecho");
+      if (!pending) {
+        if (onPath) { setPending({ f: best!.f, lat: best!.lat, ll: p, pathId: best!.id }); setStatus("Inicio marcado sobre la calle ✔. Ahora hacé clic donde termina (en la misma calle o en la pista)."); return; }
+        // inicio en la pista: lo maneja el código de abajo
+      } else if (pending.pathId && onPath && pending.pathId === best!.id) {
+        // los dos clics en la misma calle
+        const lat2 = (pending.lat + best!.lat) / 2;
+        const sd = sideOf(lat2, best!.half);
+        const it: LinearItem = { id: uid(), kind: "linear", type: c.type, f0: Math.min(pending.f, best!.f), f1: Math.max(pending.f, best!.f), side: sd, offset: 0, pathId: best!.id };
         setDeco((d) => [...d, it]);
         setSelDeco(it.id);
         setPending(null);
-        setStatus(`✔ Tramo de la calle ${c.type === "addkerb" ? "con piano" : c.type === "noline" ? "sin línea blanca" : "sin piano"} (${both ? "los dos lados" : lat2 >= 0 ? "lado izquierdo" : "lado derecho"}). Generá de nuevo para verlo.`);
+        setStatus(`✔ Tramo de la calle ${what} (${sideTxt(sd)}). Generá de nuevo para verlo.`);
+        return;
+      } else if (!!pending.pathId !== onPath) {
+        // un clic en la pista y el otro en una calle: dos tramos que se juntan donde la calle toca la pista
+        const roadClick = onPath ? { id: best!.id, f: best!.f, lat: best!.lat, half: best!.half } : (() => {
+          const d = deco.find((x) => x.id === pending.pathId) as PathItem;
+          return { id: d.id, f: pending.f, lat: pending.lat, half: d.width / 2 };
+        })();
+        const trackClick = onPath ? { f: pending.f, lat: pending.lat } : { f: tr.f, lat: tr.lat };
+        const road = deco.find((x) => x.id === roadClick.id) as PathItem;
+        const joinTol = params.roadWidth / 2 + params.stripWidth + 6;
+        const ends = [0, 1]
+          .map((e) => ({ e, q: locate(e === 0 ? road.pts[0] : road.pts[road.pts.length - 1]) }))
+          .filter((x) => Math.abs(x.q.lat) < joinTol);
+        if (!ends.length) {
+          setPending(null);
+          setStatus("Esa calle no toca la pista: para que el piano siga de una a la otra, la calle tiene que empezar o terminar pegada a la pista.");
+          return;
+        }
+        const circ = (a: number, b: number) => Math.min((a - b + 1) % 1, (b - a + 1) % 1);
+        const J = ends.sort((x, y) => circ(x.q.f, trackClick.f) - circ(y.q.f, trackClick.f))[0];
+        let t0 = trackClick.f, t1 = J.q.f;
+        if ((t1 - t0 + 1) % 1 > 0.5) [t0, t1] = [t1, t0];
+        const sdT = sideOf(trackClick.lat, params.roadWidth / 2), sdR = sideOf(roadClick.lat, roadClick.half);
+        const a1: LinearItem = { id: uid(), kind: "linear", type: c.type, f0: t0, f1: t1, side: sdT, offset: params.stripWidth / 2 };
+        const a2: LinearItem = { id: uid(), kind: "linear", type: c.type, f0: Math.min(roadClick.f, J.e), f1: Math.max(roadClick.f, J.e), side: sdR, offset: 0, pathId: road.id };
+        setDeco((d) => [...d, a1, a2]);
+        setSelDeco(a2.id);
+        setPending(null);
+        setStatus(`✔ Tramo ${what} en la pista (${sideTxt(sdT)}) y en la calle (${sideTxt(sdR)}), unidos donde la calle toca la pista. Generá de nuevo para verlo.`);
+        return;
+      } else if (pending.pathId && onPath) {
+        setPending(null);
+        setStatus("Los dos clics tienen que ser en la misma calle (o uno en la calle y el otro en la pista). Probá de nuevo.");
         return;
       }
     }
