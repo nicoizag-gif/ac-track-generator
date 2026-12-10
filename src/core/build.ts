@@ -1044,8 +1044,13 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     const q = index.nearest(c.x, c.z, maxEdge + 10);
     return q.i >= 0 && q.d < edgeOf(q) + 6 ? q.i : -1;
   };
-  const sr = startRoads[0];
+  let sr = startRoads[0];
   const srItem = deco.find((d): d is PathItem => d.kind === "path" && d.type === "startroad");
+  // si la recta se dibujó al revés (empieza pegada a la pista y se aleja), se da vuelta:
+  // la grilla siempre mira hacia donde la recta se une a la pista
+  if (sr && sr.center.length > 2 && joinIndex(sr.center[0]) >= 0 && joinIndex(sr.center[sr.center.length - 1]) < 0) {
+    sr = { half: sr.half, center: [...sr.center].reverse().map((c) => ({ ...c, t: [-c.t[0], -c.t[1]] as V2 })) };
+  }
   let chain: GridFrame[];
   let front: number; // del frente de la cadena al primer auto
   let place = "la recta antes de la largada";
