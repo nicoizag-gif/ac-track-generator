@@ -203,7 +203,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   // por lado (izquierda / derecha), con los tramos borrados por la "goma de pianos"
   const kerbSide = [kerb.slice(), kerb.slice()];
   // goma (borra) y pincel (pinta), en el orden en que se pusieron: lo último manda
-  for (const it of deco.filter((d): d is LinearItem => d.kind === "linear" && (d.type === "nokerb" || d.type === "addkerb"))) {
+  for (const it of deco.filter((d): d is LinearItem => d.kind === "linear" && !d.pathId && (d.type === "nokerb" || d.type === "addkerb"))) {
     const i0 = Math.round(it.f0 * n) % n, i1 = Math.round(it.f1 * n) % n;
     const count = (i1 - i0 + n) % n;
     const v = it.type === "addkerb" ? 1 : 0;
@@ -216,7 +216,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
 
   // línea blanca de borde: la "goma de líneas" la saca por tramos y por lado
   const lineSide = [new Uint8Array(n).fill(1), new Uint8Array(n).fill(1)];
-  for (const it of deco.filter((d): d is LinearItem => d.kind === "linear" && d.type === "noline")) {
+  for (const it of deco.filter((d): d is LinearItem => d.kind === "linear" && !d.pathId && d.type === "noline")) {
     const i0 = Math.round(it.f0 * n) % n, i1 = Math.round(it.f1 * n) % n;
     const count = (i1 - i0 + n) % n;
     for (let k = 0; k <= count; k++) {
@@ -801,9 +801,17 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
           o.mb.quad(v(pd.left[i], C[i].h), v(pd.right[i], C[i].h), v(pd.left[j], C[j].h), v(pd.right[j], C[j].h), [0, 1, 0]);
         }
       }
-      // dónde van pianos: en toda la calle o sólo en las curvas
+      // dónde van pianos: en toda la calle o sólo en las curvas (y después pinceles/gomas de esta calle)
       const mode = pd.it.kerbs ?? "none";
       const kerbAt = new Uint8Array(nC);
+      const cumP = [0];
+      for (let i = 1; i < nC; i++) cumP.push(cumP[i - 1] + Math.hypot(C[i].x - C[i - 1].x, C[i].z - C[i - 1].z));
+      const idxAtF = (f: number) => {
+        const d = Math.max(0, Math.min(1, f)) * cumP[nC - 1];
+        let i = 0;
+        while (i < nC - 1 && cumP[i] < d) i++;
+        return i;
+      };
       if (mode === "all") kerbAt.fill(1);
       else if (mode === "curves") {
         for (let i = 1; i < nC - 1; i++) {
@@ -813,18 +821,32 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
           if (ang > 1e-4 && seg / ang < p.kerbRadius) for (let k = -3; k <= 3; k++) kerbAt[Math.max(0, Math.min(nC - 1, i + k))] = 1;
         }
       }
-      const cum = [0];
-      for (let i = 1; i < nC; i++) cum.push(cum[i - 1] + Math.hypot(C[i].x - C[i - 1].x, C[i].z - C[i - 1].z));
+      const cum = cumP;
+      // por lado: [izquierda, derecha]
+      const kSide = [kerbAt.slice(), kerbAt.slice()];
+      const lSide = [new Uint8Array(nC).fill(pd.it.edgeLines ? 1 : 0), new Uint8Array(nC).fill(pd.it.edgeLines ? 1 : 0)];
+      for (const t of deco.filter((d): d is LinearItem => d.kind === "linear" && d.pathId === pd.it.id)) {
+        const i0 = idxAtF(Math.min(t.f0, t.f1)), i1 = idxAtF(Math.max(t.f0, t.f1));
+        for (let i = i0; i <= i1; i++)
+          for (const sd of [0, 1]) {
+            if (t.side === 1 && sd !== 0) continue;
+            if (t.side === -1 && sd !== 1) continue;
+            if (t.type === "addkerb") kSide[sd][i] = 1;
+            else if (t.type === "nokerb") kSide[sd][i] = 0;
+            else if (t.type === "noline") lSide[sd][i] = 0;
+          }
+      }
       for (const sg of [1, -1]) {
+        const ks = kSide[sg > 0 ? 0 : 1], ls = lSide[sg > 0 ? 0 : 1];
         const E = (i: number, e: number): V2 => {
           const l = leftOf(C[i].t);
           return [C[i].x + l[0] * sg * (pd.half + e), C[i].z + l[1] * sg * (pd.half + e)];
         };
         for (let i = 0; i < nC - 1; i++) {
           const j = i + 1;
-          if (kerbAt[i] && kerbAt[j]) {
+          if (ks[i] && ks[j]) {
             // piano: escaloncito de 1 cm del lado del asfalto + la altura elegida, y baja al pasto
-            const full = (k: number) => (kerbAt[Math.max(0, k - 1)] && kerbAt[Math.min(nC - 1, k + 1)] ? 1 : 0);
+            const full = (k: number) => (ks[Math.max(0, k - 1)] && ks[Math.min(nC - 1, k + 1)] ? 1 : 0);
             const prof: [number, number][] = [[0, 0], [0, LIP], [0.25, LIP + khP], [0.8, LIP + khP], [1, 0]];
             for (let q = 0; q < prof.length - 1; q++) {
               const [f0, y0] = prof[q], [f1, y1] = prof[q + 1];
@@ -838,7 +860,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
                 pkerb.quad(B, A, D, Cc, [-l[0] * sg, 0, -l[1] * sg]);
               } else pkerb.quad(A, B, Cc, D, [0, 1, 0]);
             }
-          } else if (pd.it.edgeLines) {
+          } else if (ls[i] && ls[j]) {
             // línea blanca pegada al borde, del lado de adentro
             const A = E(i, -0.32), B = E(i, -0.2), Cc = E(j, -0.32), D = E(j, -0.2);
             pline.quad(

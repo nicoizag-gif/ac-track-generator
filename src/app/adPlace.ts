@@ -83,3 +83,24 @@ export function pointOnLine(pts: LatLng[], f: number, proj: LocalProjection): La
   const g = geom(pts, proj);
   return proj.toLatLng(...g.at(Math.max(0, Math.min(1, f)) * g.total).p);
 }
+
+/** Dónde cae un punto respecto de una línea: fracción del largo, distancia y lado (+ izquierda, en el sentido en que se dibujó). */
+export function locateOnLine(pts: LatLng[], ll: LatLng, proj: LocalProjection): { f: number; d: number; lat: number } {
+  const g = geom(pts, proj);
+  const [x, z] = proj.toXZ(ll);
+  let best = Infinity, bestD = 0, lat = 0;
+  for (let i = 0; i < g.P.length - 1; i++) {
+    const a = g.P[i], b = g.P[i + 1];
+    const dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2));
+    const px = a[0] + dx * t, pz = a[1] + dz * t;
+    const d = Math.hypot(px - x, pz - z);
+    if (d < best) {
+      best = d;
+      bestD = g.cum[i] + t * Math.sqrt(L2);
+      const l = Math.sqrt(L2);
+      lat = (x - px) * (dz / l) + (z - pz) * (-dx / l); // izquierda = (tz, -tx)
+    }
+  }
+  return { f: g.total > 0 ? bestD / g.total : 0, d: best, lat };
+}

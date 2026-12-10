@@ -15,6 +15,7 @@ export interface LinearItem {
   side: 1 | -1 | 0; // 1 = izquierda, -1 = derecha (según el sentido de carrera), 0 = ambos (goma / pincel de pianos)
   offset: number; // metros desde el eje de la pista
   dashed?: boolean; // línea del medio: punteada
+  pathId?: string; // pincel/goma aplicado a una calle dibujada (f0/f1 son fracciones del largo de esa calle)
   width?: number; // pincel de ancho: ancho total del asfalto en el tramo (m)
   angle?: number; // peralte: grados (con `side`: 0 = automático, levanta el lado de afuera de la curva; 1 = levanta la izquierda; -1 = la derecha)
 }

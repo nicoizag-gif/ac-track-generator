@@ -4,7 +4,7 @@ import rusrLogo from "./assets/rio-uruguay-sim-racing.webp";
 import AdminPanel from "./app/AdminPanel";
 import { AdEditor } from "./app/AdEditor";
 import { KERB_DEFAULT, TIRE_DEFAULT } from "./core/textures";
-import { adPlacement, fractionOnWall, pointOnLine, spanOnLine } from "./app/adPlace";
+import { adPlacement, fractionOnWall, locateOnLine, pointOnLine, spanOnLine } from "./app/adPlace";
 import { MapEditor, type CtrlPoint, type DecoShape } from "./app/MapEditor";
 import { AD_WALLS, CATALOG, catalog, type ZoneItem, PIT_LIMIT_DEFAULT, PIT_WIDTH, pitLateral, type DecoItem, type LinearItem, type PathItem, type PointItem, type WallItem } from "./core/deco";
 import { Preview3D, type PreviewHandle } from "./app/Preview3D";
@@ -120,7 +120,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
   const [tab, setTab] = useState<"trazado" | "decorar">("trazado");
   const [deco, setDeco] = useState<DecoItem[]>(saved.deco ?? []);
   const [tool, setTool] = useState<string | null>(null);
-  const [pending, setPending] = useState<{ f: number; lat: number; ll: LatLng } | null>(null);
+  const [pending, setPending] = useState<{ f: number; lat: number; ll: LatLng; pathId?: string } | null>(null);
   const [zoneDraft, setZoneDraft] = useState<LatLng[]>([]);
   const [selDeco, setSelDeco] = useState<string | null>(null);
   // al elegir/poner un objeto, mostrar su panel de edición (queda abajo de la lista)
@@ -525,6 +525,33 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
       return;
     }
     if (!preview2D.geo) return;
+    // pinceles y gomas de pianos/líneas: si el clic cae sobre una calle dibujada (y no sobre la pista), van a esa calle
+    if (c.type === "nokerb" || c.type === "addkerb" || c.type === "noline") {
+      const geo = preview2D.geo;
+      const tr = locate(p);
+      // tolerancia: unos 14 px en pantalla (o el ancho de la calle si es más), así se engancha a cualquier zoom
+      const map = editor.current?.map;
+      const mpp = map ? map.distance(map.containerPointToLatLng([0, 0]), map.containerPointToLatLng([0, 14])) : 20;
+      let best: { id: string; f: number; lat: number; d: number; half: number } | null = null;
+      for (const d of deco)
+        if (d.kind === "path" && d.pts.length >= 2) {
+          const q = locateOnLine(d.pts, p, geo.proj);
+          if (q.d < Math.max(d.width / 2 + 3, mpp) && (!best || q.d < best.d)) best = { id: d.id, f: q.f, lat: q.lat, d: q.d, half: d.width / 2 };
+        }
+      const onPath = best && best.d < Math.abs(tr.lat) && (!pending || pending.pathId === best.id);
+      if (onPath || pending?.pathId) {
+        const b2 = onPath ? best! : (() => { const d = deco.find((x) => x.id === pending!.pathId) as PathItem; const q = locateOnLine(d.pts, p, geo.proj); return { id: d.id, f: q.f, lat: q.lat, d: q.d, half: d.width / 2 }; })();
+        if (!pending) { setPending({ f: b2.f, lat: b2.lat, ll: p, pathId: b2.id }); setStatus("Inicio marcado sobre la calle ✔. Ahora hacé clic donde termina (sobre la misma calle)."); return; }
+        const lat2 = (pending.lat + b2.lat) / 2;
+        const both = Math.abs(lat2) < b2.half / 2;
+        const it: LinearItem = { id: uid(), kind: "linear", type: c.type, f0: Math.min(pending.f, b2.f), f1: Math.max(pending.f, b2.f), side: both ? 0 : lat2 >= 0 ? 1 : -1, offset: 0, pathId: b2.id };
+        setDeco((d) => [...d, it]);
+        setSelDeco(it.id);
+        setPending(null);
+        setStatus(`✔ Tramo de la calle ${c.type === "addkerb" ? "con piano" : c.type === "noline" ? "sin línea blanca" : "sin piano"} (${both ? "los dos lados" : lat2 >= 0 ? "lado izquierdo" : "lado derecho"}). Generá de nuevo para verlo.`);
+        return;
+      }
+    }
     const loc = locate(p);
     if (!pending) { setPending({ f: loc.f, lat: loc.lat, ll: p }); setStatus("Inicio marcado ✔. Ahora hacé clic donde termina."); return; }
     let f0 = pending.f, f1 = loc.f;
@@ -599,6 +626,10 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
     const shapes: DecoShape[] = deco.map((d) => {
       const c = catalog(d.type);
       const base = { id: d.id, kind: d.kind === "path" || d.kind === "wall" ? ("linear" as const) : d.kind, color: c.color, icon: c.icon, label: c.label, selected: d.id === selDeco };
+      if (d.kind === "linear" && d.pathId && preview2D.geo) {
+        const road = deco.find((x) => x.id === d.pathId);
+        return { ...base, line: road && road.kind === "path" ? spanOnLine(road.pts, d.f0, d.f1, preview2D.geo.proj) : [] };
+      }
       if (d.kind === "linear") return { ...base, line: linearLine(d) };
       if (d.kind === "wall" && d.ad?.img && preview2D.geo) {
         const pl = adPlacement(d.pts, d.type, d.ad, preview2D.geo.proj);
