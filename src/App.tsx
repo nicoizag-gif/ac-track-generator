@@ -1019,6 +1019,19 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
                 <b>{sd.width} m</b>
               </label>
             )}
+            {sd.kind === "path" && (
+              <>
+                <div className="btns">
+                  <span>Pianos:</span>
+                  {([["none", "No"], ["curves", "En las curvas"], ["all", "En toda la calle"]] as const).map(([v, l]) => (
+                    <button key={v} className={(sd.kerbs ?? "none") === v ? "on" : ""} onClick={() => updDeco(sd.id, { kerbs: v })}>{l}</button>
+                  ))}
+                </div>
+                <label className="check">
+                  <input type="checkbox" checked={!!sd.edgeLines} onChange={(e) => updDeco(sd.id, { edgeLines: e.target.checked })} /> Línea blanca en los bordes
+                </label>
+              </>
+            )}
             {sd.kind === "path" && sd.type === "startroad" && (
               <>
                 <div className="btns">

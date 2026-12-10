@@ -431,6 +431,8 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   const paths: Path[] = [];
   const pitLines: { c: Path["center"][number]; half: number }[] = [];
   const startRoads: { center: Path["center"]; half: number }[] = []; // rectas de largada aparte
+  const PATH_KW = 1.2; // ancho de los pianos de las calles dibujadas
+  const pathDecos: { it: PathItem; center: Path["center"]; left: V2[]; right: V2[]; half: number; ranges: [number, number, Path["surf"]][] }[] = [];
   const pathH = (x: number, z: number): number | null => {
     for (const pa of paths) {
       if (!pointInPolygon(x, z, pa.poly)) continue;
@@ -524,6 +526,8 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
       const h = sm[i];
       center.push({ x: q[0], z: q[1], h, t: [(b[0] - a[0]) / l, (b[1] - a[1]) / l] });
       for (const f of [-1, -0.5, 0, 0.5, 1]) bpts.push({ x: q[0] + lx * half2 * f, z: q[1] + lz * half2 * f, h });
+      // con pianos: el terreno también queda a nivel debajo de ellos
+      if (it.kerbs && it.kerbs !== "none") for (const f of [-1, 1]) for (const e of [PATH_KW * 0.5, PATH_KW + 0.3]) bpts.push({ x: q[0] + lx * (half2 + e) * f, z: q[1] + lz * (half2 + e) * f, h });
       left.push([q[0] + lx * half2, q[1] + lz * half2]);
       right.push([q[0] - lx * half2, q[1] - lz * half2]);
     });
@@ -550,6 +554,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
       ranges.push([0, R.length - 1, it.onlyStart ? "startcut" : "startroad"]);
       startRoads.push({ center, half: half2 });
     } else ranges.push([0, R.length - 1, it.type === "gravelroad" ? "gravel" : "apron"]);
+    pathDecos.push({ it, center, left, right, half: half2, ranges });
     ranges.forEach(([a, b, surf], ri) => {
       const pa: Path = {
         poly: [...left.slice(a, b + 1), ...right.slice(a, b + 1).reverse()],
@@ -777,6 +782,79 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   const physName = (surf: string) => (surf === "startroad" ? "ROAD" : surf === "startcut" ? "STARTCUT" : surf.toUpperCase());
   const matName = (surf: string) => (surf === "startroad" || surf === "startcut" ? "asphalt" : surf);
   for (const [surf, mb] of outside) meshes.push(mb.toMesh(`1${physName(surf)}_EDGE`, matName(surf)));
+
+  // Calles dibujadas: capa de asfalto con borde prolijo, pianos y líneas blancas
+  {
+    const overlay = new Map<string, { mb: MeshBuilder; name: string; mat: string }>();
+    const pkerb = new MeshBuilder(), pline = new MeshBuilder();
+    const khP = (p.kerbHeight ?? 0) / 100, LIP = 0.01;
+    pathDecos.forEach((pd, pi) => {
+      const C = pd.center, nC = C.length;
+      // asfalto (o la superficie de cada tramo) apenas arriba del terreno, con el borde recto
+      for (const [a, b, surf] of pd.ranges) {
+        const key = `${physName(surf)}|${matName(surf)}`;
+        let o = overlay.get(key);
+        if (!o) overlay.set(key, (o = { mb: new MeshBuilder(), name: `1${physName(surf)}_PATH${overlay.size}`, mat: matName(surf) }));
+        for (let i = a; i < b; i++) {
+          const j = i + 1;
+          const v = (q: V2, h: number) => o!.mb.v(q[0], h + 0.006, q[1], q[0] / 8, q[1] / 8);
+          o.mb.quad(v(pd.left[i], C[i].h), v(pd.right[i], C[i].h), v(pd.left[j], C[j].h), v(pd.right[j], C[j].h), [0, 1, 0]);
+        }
+      }
+      // dónde van pianos: en toda la calle o sólo en las curvas
+      const mode = pd.it.kerbs ?? "none";
+      const kerbAt = new Uint8Array(nC);
+      if (mode === "all") kerbAt.fill(1);
+      else if (mode === "curves") {
+        for (let i = 1; i < nC - 1; i++) {
+          const t0 = C[i - 1].t, t1 = C[i + 1].t;
+          const ang = Math.acos(Math.max(-1, Math.min(1, t0[0] * t1[0] + t0[1] * t1[1])));
+          const seg = Math.hypot(C[i + 1].x - C[i - 1].x, C[i + 1].z - C[i - 1].z);
+          if (ang > 1e-4 && seg / ang < p.kerbRadius) for (let k = -3; k <= 3; k++) kerbAt[Math.max(0, Math.min(nC - 1, i + k))] = 1;
+        }
+      }
+      const cum = [0];
+      for (let i = 1; i < nC; i++) cum.push(cum[i - 1] + Math.hypot(C[i].x - C[i - 1].x, C[i].z - C[i - 1].z));
+      for (const sg of [1, -1]) {
+        const E = (i: number, e: number): V2 => {
+          const l = leftOf(C[i].t);
+          return [C[i].x + l[0] * sg * (pd.half + e), C[i].z + l[1] * sg * (pd.half + e)];
+        };
+        for (let i = 0; i < nC - 1; i++) {
+          const j = i + 1;
+          if (kerbAt[i] && kerbAt[j]) {
+            // piano: escaloncito de 1 cm del lado del asfalto + la altura elegida, y baja al pasto
+            const full = (k: number) => (kerbAt[Math.max(0, k - 1)] && kerbAt[Math.min(nC - 1, k + 1)] ? 1 : 0);
+            const prof: [number, number][] = [[0, 0], [0, LIP], [0.25, LIP + khP], [0.8, LIP + khP], [1, 0]];
+            for (let q = 0; q < prof.length - 1; q++) {
+              const [f0, y0] = prof[q], [f1, y1] = prof[q + 1];
+              const P = (k: number, f: number, y: number) => {
+                const X = E(k, f * PATH_KW);
+                return pkerb.v(X[0], C[k].h + 0.006 + y * full(k), X[1], f, cum[k] / 3);
+              };
+              const A = P(i, f0, y0), B = P(i, f1, y1), Cc = P(j, f0, y0), D = P(j, f1, y1);
+              if (f0 === f1) {
+                const l = leftOf(C[i].t);
+                pkerb.quad(B, A, D, Cc, [-l[0] * sg, 0, -l[1] * sg]);
+              } else pkerb.quad(A, B, Cc, D, [0, 1, 0]);
+            }
+          } else if (pd.it.edgeLines) {
+            // línea blanca pegada al borde, del lado de adentro
+            const A = E(i, -0.32), B = E(i, -0.2), Cc = E(j, -0.32), D = E(j, -0.2);
+            pline.quad(
+              pline.v(A[0], C[i].h + 0.02, A[1], 0, 0), pline.v(B[0], C[i].h + 0.02, B[1], 1, 0),
+              pline.v(Cc[0], C[j].h + 0.02, Cc[1], 0, 1), pline.v(D[0], C[j].h + 0.02, D[1], 1, 1),
+              [0, 1, 0]
+            );
+          }
+        }
+      }
+      void pi;
+    });
+    for (const o of overlay.values()) if (!o.mb.empty) meshes.push(o.mb.toMesh(o.name, o.mat));
+    if (!pkerb.empty) meshes.push(pkerb.toMesh("1KERB_PATH", "kerb"));
+    if (!pline.empty) meshes.push(pline.toMesh("PATH_LINES", "white", { castShadows: false }));
+  }
   let ci = 0;
   for (const { mb, surf } of chunks.values()) {
     mb.recomputeNormals();
