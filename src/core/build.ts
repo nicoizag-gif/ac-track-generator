@@ -873,50 +873,81 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   const back = (m: number) => si - Math.round(m / SPACING);
   const kart = p.gridType === "kart";
   const pole = p.poleSide === "right" ? -1 : 1; // + = izquierda en sentido de carrera
-  // Dónde va la grilla: en la pista (detrás de la largada) o en una recta de largada aparte.
-  // gridAt(d): marco local a d metros hacia atrás desde el frente de la grilla.
+  // Dónde va la grilla: una cadena de tramos recorrida hacia atrás desde el frente de la grilla.
+  // Puede ser sólo la pista, sólo la recta de largada aparte, o pasar de una a la otra en la unión.
   type GridFrame = { pos: V2; t: V2; half: number; y: (x: number, z: number) => number };
-  let gridAt: (d: number) => GridFrame;
-  let front: number; // distancia del frente de la grilla al primer auto
-  let avail: number; // metros disponibles para la grilla
-  const sr = startRoads[0];
-  if (sr && sr.center.length > 2) {
-    const C = sr.center;
+  const Rmin = kart ? 40 : 150; // en la pista, la grilla no entra en curvas más cerradas que esto
+  const trackFrame = (k: number): GridFrame => {
+    const kk = ((k % n) + n) % n;
+    return { pos: pts[kk], t: tans[kk], half: halfA[kk], y: (x, z) => bh(kk, x, z) };
+  };
+  /** cuadros cada 1 m de la pista hacia atrás desde el índice i0, hasta la primera curva cerrada o hasta `stopAt` */
+  const trackChain = (i0: number, stopAt?: number): GridFrame[] => {
+    const out: GridFrame[] = [];
+    for (let m = 0; m < n * SPACING * 0.45; m += 1) {
+      const k = i0 - Math.round(m / SPACING);
+      const kk = ((k % n) + n) % n;
+      if (stopAt !== undefined && kk === stopAt && m > 2) break;
+      if (Math.abs(curvS[kk]) > 1 / Rmin) break;
+      out.push(trackFrame(k));
+    }
+    return out;
+  };
+  /** cuadros cada 1 m de la recta de largada, del final hacia el principio */
+  const roadChain = (r: { center: Path["center"]; half: number }): GridFrame[] => {
+    const C = r.center;
     const cumC = [0];
     for (let k = 1; k < C.length; k++) cumC.push(cumC[k - 1] + Math.hypot(C[k].x - C[k - 1].x, C[k].z - C[k - 1].z));
     const L = cumC[cumC.length - 1];
-    gridAt = (d) => {
-      const s0 = Math.max(0, L - d);
-      let k = 0;
-      while (k < C.length - 2 && cumC[k + 1] < s0) k++;
+    const out: GridFrame[] = [];
+    let k = C.length - 2;
+    for (let d = 0; d <= L; d += 1) {
+      const s0 = L - d;
+      while (k > 0 && cumC[k] > s0) k--;
       const t = Math.max(0, Math.min(1, (s0 - cumC[k]) / (cumC[k + 1] - cumC[k] || 1)));
       const x = C[k].x + (C[k + 1].x - C[k].x) * t, z = C[k].z + (C[k + 1].z - C[k].z) * t, h = C[k].h + (C[k + 1].h - C[k].h) * t;
-      return { pos: [x, z], t: C[k].t, half: sr.half, y: () => h };
-    };
-    front = kart ? 8 : 10; // margen antes de donde se une a la pista
-    avail = L - 3;
+      out.push({ pos: [x, z], t: C[k].t, half: r.half, y: () => h });
+    }
+    return out;
+  };
+  /** índice de la pista donde se une un punto de la recta (o -1 si no toca la pista) */
+  const joinIndex = (c: { x: number; z: number }) => {
+    const q = index.nearest(c.x, c.z, maxEdge + 10);
+    return q.i >= 0 && q.d < edgeOf(q) + 6 ? q.i : -1;
+  };
+  const sr = startRoads[0];
+  const srItem = deco.find((d): d is PathItem => d.kind === "path" && d.type === "startroad");
+  let chain: GridFrame[];
+  let front: number; // del frente de la cadena al primer auto
+  let place = "la recta antes de la largada";
+  if (sr && sr.center.length > 2) {
+    const ks = joinIndex(sr.center[0]); // la recta arranca pegada a la pista
+    const ke = joinIndex(sr.center[sr.center.length - 1]); // y termina pegada a la pista
+    if (srItem?.gridFront === "track") {
+      // arranca en la pista detrás de la largada y, al llegar a la unión, sigue por la recta aparte
+      chain = ke >= 0 ? [...trackChain(si, ke), ...roadChain(sr)] : trackChain(si);
+      front = kart ? 6 : 10;
+      place = "la pista y la recta de largada";
+      if (ke < 0) warnings.push("La recta de largada no termina pegada a la pista: la grilla quedó sólo en la pista.");
+    } else {
+      // arranca en la recta aparte y, si la recta sale de la pista, sigue para atrás por la pista
+      chain = [...roadChain(sr), ...(ks >= 0 ? trackChain(ks) : [])];
+      front = kart ? 8 : 10; // margen antes de donde se une a la pista
+      place = ks >= 0 ? "la recta de largada y la pista" : "la recta de largada";
+    }
     if (startRoads.length > 1) warnings.push("Hay más de una recta de largada aparte: la grilla va en la primera.");
   } else {
-    gridAt = (d) => {
-      const k = ((back(d) % n) + n) % n;
-      return { pos: pts[k], t: tans[k], half: halfA[k], y: (x, z) => bh(k, x, z) };
-    };
+    chain = trackChain(si);
     front = kart ? 6 : 10;
-    // recta disponible detrás de la largada: hasta la primera curva cerrada
-    const Rmin = kart ? 40 : 150;
-    let m = 0;
-    for (let q = 1; q < n * 0.45; q++) {
-      const k = ((si - q) % n + n) % n;
-      if (Math.abs(curvS[k]) > 1 / Rmin) break;
-      m = q * SPACING;
-    }
-    avail = m;
   }
+  if (!chain.length) chain = [trackFrame(si)];
+  const gridAt = (d: number): GridFrame => chain[Math.max(0, Math.min(chain.length - 1, Math.round(d)))];
+  const avail = chain.length - 1;
   const step = kart ? 3 : 8; // autos: uno cada 8 m (como F1; la FIA pide mínimo 6 m) · karting: cada 3 m (6 m en la misma columna, CIK-FIA)
   const fit = Math.max(0, Math.floor((avail - front - 3) / step) + 1);
   const slots = Math.max(2, Math.min(p.gridSlots, fit));
   if (slots < p.gridSlots)
-    warnings.push(`Entran ${slots} cajones de largada en la ${sr ? "recta de largada" : "recta antes de la largada"} (pediste ${p.gridSlots}). Puse ${slots}, y los boxes quedan en la misma cantidad.${sr ? " Alargá la recta de largada para tener más." : " Mové la largada a una recta más larga o dibujá una recta de largada aparte."}`);
+    warnings.push(`Entran ${slots} cajones de largada en ${place} (pediste ${p.gridSlots}). Puse ${slots}, y los boxes quedan en la misma cantidad.${sr ? " Alargá la recta de largada para tener más." : " Mové la largada a una recta más larga o dibujá una recta de largada aparte."}`);
   const colOff = Math.min(2.0, gridAt(front).half * 0.45); // karting: centro de cada columna
   for (let g = 0; g < slots; g++) {
     const dist = front + g * step;

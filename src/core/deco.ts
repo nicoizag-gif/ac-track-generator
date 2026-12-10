@@ -82,6 +82,7 @@ export interface PathItem {
   lim1?: number;
   // recta de largada aparte: después de largar, usarla cuenta como cortar camino
   onlyStart?: boolean;
+  gridFront?: "road" | "track"; // dónde arranca la grilla: en esta recta (por defecto) o en la pista y sigue por la recta
 }
 
 export const PIT_LIMIT_DEFAULT: [number, number] = [0.12, 0.88];

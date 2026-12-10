@@ -1021,6 +1021,14 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
             )}
             {sd.kind === "path" && sd.type === "startroad" && (
               <>
+                <div className="btns">
+                  <span>La grilla empieza:</span>
+                  <button className={sd.gridFront !== "track" ? "on" : ""} onClick={() => updDeco(sd.id, { gridFront: "road" })}>En esta recta</button>
+                  <button className={sd.gridFront === "track" ? "on" : ""} onClick={() => updDeco(sd.id, { gridFront: "track" })}>En la pista</button>
+                </div>
+                <p className="hint">
+                  "En esta recta": los primeros cajones van acá y, si la recta sale de la pista, los que no entran siguen para atrás por la pista. "En la pista": los primeros van detrás de la línea de largada y, al llegar a donde se une esta recta, siguen por acá.
+                </p>
                 <label className="check">
                   <input type="checkbox" checked={!!sd.onlyStart} onChange={(e) => updDeco(sd.id, { onlyStart: e.target.checked })} /> Sólo para largar (después cuenta como cortar camino)
                 </label>
