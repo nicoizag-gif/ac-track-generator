@@ -1019,6 +1019,16 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
                 <b>{sd.width} m</b>
               </label>
             )}
+            {sd.kind === "path" && sd.type === "startroad" && (
+              <>
+                <label className="check">
+                  <input type="checkbox" checked={!!sd.onlyStart} onChange={(e) => updDeco(sd.id, { onlyStart: e.target.checked })} /> Sólo para largar (después cuenta como cortar camino)
+                </label>
+                <p className="hint">
+                  Sirve para largar por un lugar que después no se usa (por ejemplo, la escapatoria de una chicana). Tildado, ese asfalto queda como fuera de pista para el juego: si alguien lo usa en las vueltas siguientes, es un corte. Ojo: el juego no distingue la primera vuelta, así que en la largada también puede marcar corte; probalo con las reglas de cortes de tu server.
+                </p>
+              </>
+            )}
             {sd.kind === "path" && sd.type === "pitroad" && (
               <>
                 <label className="row">

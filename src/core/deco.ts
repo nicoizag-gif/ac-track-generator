@@ -80,6 +80,8 @@ export interface PathItem {
   // calle de boxes: tramo con limitador (0..1 del largo, en el sentido en que se dibujó)
   lim0?: number;
   lim1?: number;
+  // recta de largada aparte: después de largar, usarla cuenta como cortar camino
+  onlyStart?: boolean;
 }
 
 export const PIT_LIMIT_DEFAULT: [number, number] = [0.12, 0.88];

@@ -14,9 +14,10 @@ for (const slots of [12, 30]) {
 const b0 = buildTrack(ctrl, dem, DEFAULT_PARAMS, []);
 const s0 = b0.dummies.find((d) => d.name === "AC_START_0")!.matrix;
 const onT = (fw: number, lat: number) => b0.projection.toLatLng(s0[12] + s0[8] * fw - s0[10] * lat, s0[14] + s0[10] * fw + s0[8] * lat);
-const road = { id: "sr", kind: "path", type: "startroad", pts: [onT(-150, 40), onT(-60, 40), onT(-20, 20), onT(0, 8)], width: 12 } as any;
+const road = { id: "sr", kind: "path", type: "startroad", pts: [onT(-150, 40), onT(-60, 40), onT(-20, 20), onT(0, 8)], width: 12, onlyStart: process.env.ONLY === "1" } as any;
 const b = buildTrack(ctrl, dem, { ...DEFAULT_PARAMS, gridSlots: 30 }, [road]);
 const st = b.dummies.filter((d) => d.name.startsWith("AC_START_"));
 const lat = (d: any) => (d.matrix[12] - s0[12]) * s0[10] + (d.matrix[14] - s0[14]) * -s0[8];
 console.log(`recta aparte, pedí 30: largadas ${st.length}, boxes ${count(b, "AC_PIT_")}; distancia lateral del 1ro y del último respecto de la pista: ${lat(st[0]).toFixed(0)} m, ${lat(st[st.length - 1]).toFixed(0)} m`, b.warnings.filter((w) => w.includes("cajones")));
 console.log("mallas ROAD de la recta:", b.meshes.filter((x) => x.name.startsWith("1ROAD_GSUB")).length);
+console.log("mallas STARTCUT:", buildTrack(ctrl, dem, { ...DEFAULT_PARAMS, gridSlots: 30 }, [{ ...road, onlyStart: true }]).meshes.filter((x) => x.name.startsWith("1STARTCUT_")).length);

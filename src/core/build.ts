@@ -427,7 +427,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   const pitAt = (x: number, z: number) => pits.findIndex((pp) => pointInPolygon(x, z, pp.poly));
 
   // Calles libres (se completan más abajo, después de definir terrainH)
-  type Path = { poly: V2[]; surf: "apron" | "gravel" | "pitlane" | "startroad"; center: { x: number; z: number; h: number; t: V2 }[]; pts: { x: number; z: number; h: number }[] };
+  type Path = { poly: V2[]; surf: "apron" | "gravel" | "pitlane" | "startroad" | "startcut"; center: { x: number; z: number; h: number; t: V2 }[]; pts: { x: number; z: number; h: number }[] };
   const paths: Path[] = [];
   const pitLines: { c: Path["center"][number]; half: number }[] = [];
   const startRoads: { center: Path["center"]; half: number }[] = []; // rectas de largada aparte
@@ -547,7 +547,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
       // líneas pintadas de inicio y fin del limitador
       for (const k of [i0, Math.min(R.length - 1, i1)]) pitLines.push({ c: center[k], half: half2 });
     } else if (it.type === "startroad") {
-      ranges.push([0, R.length - 1, "startroad"]);
+      ranges.push([0, R.length - 1, it.onlyStart ? "startcut" : "startroad"]);
       startRoads.push({ center, half: half2 });
     } else ranges.push([0, R.length - 1, it.type === "gravelroad" ? "gravel" : "apron"]);
     ranges.forEach(([a, b, surf], ri) => {
@@ -603,7 +603,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
       }
     }
   }
-  const zoneAt = (x: number, z: number): ZoneType | "grass" | "pitlane" | "apron" | "startroad" => {
+  const zoneAt = (x: number, z: number): ZoneType | "grass" | "pitlane" | "apron" | "startroad" | "startcut" => {
     for (const pa of paths) if (pa.surf === "pitlane" && pointInPolygon(x, z, pa.poly)) return "pitlane";
     if (pits.length && pitAt(x, z) >= 0) return "pitlane";
     for (const pa of paths) if (pointInPolygon(x, z, pa.poly)) return pa.surf;
@@ -774,8 +774,8 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     const [a, b, c, d] = q.map((v) => mb!.v(v[0], v[1], v[2], v[0] / 8, v[2] / 8));
     mb.quad(a, b, c, d);
   }
-  const physName = (surf: string) => (surf === "startroad" ? "ROAD" : surf.toUpperCase());
-  const matName = (surf: string) => (surf === "startroad" ? "asphalt" : surf);
+  const physName = (surf: string) => (surf === "startroad" ? "ROAD" : surf === "startcut" ? "STARTCUT" : surf.toUpperCase());
+  const matName = (surf: string) => (surf === "startroad" || surf === "startcut" ? "asphalt" : surf);
   for (const [surf, mb] of outside) meshes.push(mb.toMesh(`1${physName(surf)}_EDGE`, matName(surf)));
   let ci = 0;
   for (const { mb, surf } of chunks.values()) {
