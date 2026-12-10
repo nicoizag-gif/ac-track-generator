@@ -568,7 +568,7 @@ export default function App({ userId, isAdmin = false, accessUntil = null }: { u
     const id = uid();
     if (c.kind === "path") {
       if (zoneDraft.length < 2) return;
-      setDeco((d) => [...d, { id, kind: "path", type: c.type as PathItem["type"], pts: zoneDraft, width: c.type === "gravelroad" ? 5 : c.type === "pitroad" ? 12 : 8, ...(c.type === "pitroad" ? { lim0: PIT_LIMIT_DEFAULT[0], lim1: PIT_LIMIT_DEFAULT[1] } : {}) }]);
+      setDeco((d) => [...d, { id, kind: "path", type: c.type as PathItem["type"], pts: zoneDraft, width: c.type === "gravelroad" ? 5 : c.type === "pitroad" ? 12 : c.type === "startroad" ? params.roadWidth : 8, ...(c.type === "pitroad" ? { lim0: PIT_LIMIT_DEFAULT[0], lim1: PIT_LIMIT_DEFAULT[1] } : {}) }]);
       setZoneDraft([]);
       setSelDeco(id);
       setStatus(`✔ Agregado: ${c.label}`);

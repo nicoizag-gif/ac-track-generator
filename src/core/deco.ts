@@ -74,7 +74,7 @@ export const AD_WALLS = ["concrete", "pitwall", "tirewall"];
 export interface PathItem {
   id: string;
   kind: "path";
-  type: "road" | "gravelroad" | "pitroad";
+  type: "road" | "gravelroad" | "pitroad" | "startroad";
   pts: LatLng[];
   width: number;
   // calle de boxes: tramo con limitador (0..1 del largo, en el sentido en que se dibujó)
@@ -89,7 +89,7 @@ export type DecoItem = LinearItem | PointItem | ZoneItem | PathItem | WallItem;
 export type Section = "esencial" | "decorativo" | "superficie" | "herramienta";
 
 export interface CatalogEntry {
-  type: LinearType | PointType | ZoneType | WallType | "road" | "gravelroad" | "pitroad";
+  type: LinearType | PointType | ZoneType | WallType | "road" | "gravelroad" | "pitroad" | "startroad";
   kind: DecoItem["kind"];
   section: Section;
   label: string;
@@ -144,6 +144,7 @@ export const CATALOG: CatalogEntry[] = [
   { type: "trees", kind: "point", section: "decorativo", label: "Grupo de árboles", icon: "🌲", color: "#1b5e20", help: "Clic: planta 8 árboles alrededor." },
   { type: "lighttower", kind: "point", section: "decorativo", label: "Torre de iluminación", icon: "💡", color: "#ffeb3b", help: "Clic donde la querés." },
   { type: "billboard", kind: "point", section: "decorativo", label: "Cartel publicitario", icon: "🪧", color: "#e53935", help: "Clic donde lo querés. Después, a la izquierda, le subís tu imagen o le escribís un texto." },
+  { type: "startroad", kind: "path", section: "superficie", label: "Recta de largada aparte", icon: "🏁", color: "#eceff1", help: "Dibujala con clics EN EL SENTIDO DE MARCHA y terminala pegada a la pista, donde se une. La grilla y los cajones van acá en vez de en la pista: se larga ahí y después se entra al circuito." },
   { type: "pitroad", kind: "path", section: "superficie", label: "Calle de boxes", icon: "🅿", color: "#90a4ae", help: "Dibujala con clics EN EL SENTIDO EN QUE SE ANDA: empezá en la entrada (pegado a la pista), seguí por donde va y terminá en la salida. Después marcás dónde arranca y dónde termina el limitador. Podés hacer más de una." },
   { type: "pitlane", kind: "linear", section: "superficie", label: "Calle de boxes automática (vieja)", icon: "🅿", color: "#b0bec5", help: "", hidden: true },
   { type: "road", kind: "path", section: "superficie", label: "Calle libre (asfalto)", icon: "🛣", color: "#78909c", help: "Clics por donde querés que pase la calle. Terminá con el botón. Se maneja como asfalto pero cuenta como fuera de pista." },

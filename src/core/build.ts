@@ -427,9 +427,10 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   const pitAt = (x: number, z: number) => pits.findIndex((pp) => pointInPolygon(x, z, pp.poly));
 
   // Calles libres (se completan más abajo, después de definir terrainH)
-  type Path = { poly: V2[]; surf: "apron" | "gravel" | "pitlane"; center: { x: number; z: number; h: number; t: V2 }[]; pts: { x: number; z: number; h: number }[] };
+  type Path = { poly: V2[]; surf: "apron" | "gravel" | "pitlane" | "startroad"; center: { x: number; z: number; h: number; t: V2 }[]; pts: { x: number; z: number; h: number }[] };
   const paths: Path[] = [];
   const pitLines: { c: Path["center"][number]; half: number }[] = [];
+  const startRoads: { center: Path["center"]; half: number }[] = []; // rectas de largada aparte
   const pathH = (x: number, z: number): number | null => {
     for (const pa of paths) {
       if (!pointInPolygon(x, z, pa.poly)) continue;
@@ -545,6 +546,9 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
       if (i1 < R.length - 1) ranges.push([i1, R.length - 1, "apron"]);
       // líneas pintadas de inicio y fin del limitador
       for (const k of [i0, Math.min(R.length - 1, i1)]) pitLines.push({ c: center[k], half: half2 });
+    } else if (it.type === "startroad") {
+      ranges.push([0, R.length - 1, "startroad"]);
+      startRoads.push({ center, half: half2 });
     } else ranges.push([0, R.length - 1, it.type === "gravelroad" ? "gravel" : "apron"]);
     ranges.forEach(([a, b, surf], ri) => {
       const pa: Path = {
@@ -599,7 +603,7 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
       }
     }
   }
-  const zoneAt = (x: number, z: number): ZoneType | "grass" | "pitlane" | "apron" => {
+  const zoneAt = (x: number, z: number): ZoneType | "grass" | "pitlane" | "apron" | "startroad" => {
     for (const pa of paths) if (pa.surf === "pitlane" && pointInPolygon(x, z, pa.poly)) return "pitlane";
     if (pits.length && pitAt(x, z) >= 0) return "pitlane";
     for (const pa of paths) if (pointInPolygon(x, z, pa.poly)) return pa.surf;
@@ -770,11 +774,13 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     const [a, b, c, d] = q.map((v) => mb!.v(v[0], v[1], v[2], v[0] / 8, v[2] / 8));
     mb.quad(a, b, c, d);
   }
-  for (const [surf, mb] of outside) meshes.push(mb.toMesh(`1${surf.toUpperCase()}_EDGE`, surf));
+  const physName = (surf: string) => (surf === "startroad" ? "ROAD" : surf.toUpperCase());
+  const matName = (surf: string) => (surf === "startroad" ? "asphalt" : surf);
+  for (const [surf, mb] of outside) meshes.push(mb.toMesh(`1${physName(surf)}_EDGE`, matName(surf)));
   let ci = 0;
   for (const { mb, surf } of chunks.values()) {
     mb.recomputeNormals();
-    meshes.push(mb.toMesh(`1${surf.toUpperCase()}_SUB${ci++}`, surf));
+    meshes.push(mb.toMesh(`1${physName(surf)}_GSUB${ci++}`, matName(surf)));
   }
 
   // 6) Paredes invisibles en el perímetro
@@ -866,21 +872,65 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
   };
   const back = (m: number) => si - Math.round(m / SPACING);
   const kart = p.gridType === "kart";
-  const colOff = Math.min(2.0, halfA[si] * 0.45); // karting: centro de cada columna
-  for (let g = 0; g < p.gridSlots; g++) {
-    // autos: intercalados, uno cada 8 m (como F1; la FIA pide mínimo 6 m)
-    // karting: intercalada, un kart cada 3 m (en la misma columna quedan a 6 m, el mínimo de la CIK-FIA)
-    const dist = kart ? 6 + g * 3 : 10 + g * 8;
-    const pole = p.poleSide === "right" ? -1 : 1; // + = izquierda en sentido de carrera
-    const lat = (g % 2 === 0 ? pole : -pole) * (kart ? colOff : halfA[((back(dist) % n) + n) % n] * 0.45);
-    const k = ((back(dist) % n) + n) % n;
-    dummies.push({ kind: "dummy", name: `AC_START_${g}`, matrix: dummyMatrix(at(k, lat, 0.5), tans[k]) });
+  const pole = p.poleSide === "right" ? -1 : 1; // + = izquierda en sentido de carrera
+  // Dónde va la grilla: en la pista (detrás de la largada) o en una recta de largada aparte.
+  // gridAt(d): marco local a d metros hacia atrás desde el frente de la grilla.
+  type GridFrame = { pos: V2; t: V2; half: number; y: (x: number, z: number) => number };
+  let gridAt: (d: number) => GridFrame;
+  let front: number; // distancia del frente de la grilla al primer auto
+  let avail: number; // metros disponibles para la grilla
+  const sr = startRoads[0];
+  if (sr && sr.center.length > 2) {
+    const C = sr.center;
+    const cumC = [0];
+    for (let k = 1; k < C.length; k++) cumC.push(cumC[k - 1] + Math.hypot(C[k].x - C[k - 1].x, C[k].z - C[k - 1].z));
+    const L = cumC[cumC.length - 1];
+    gridAt = (d) => {
+      const s0 = Math.max(0, L - d);
+      let k = 0;
+      while (k < C.length - 2 && cumC[k + 1] < s0) k++;
+      const t = Math.max(0, Math.min(1, (s0 - cumC[k]) / (cumC[k + 1] - cumC[k] || 1)));
+      const x = C[k].x + (C[k + 1].x - C[k].x) * t, z = C[k].z + (C[k + 1].z - C[k].z) * t, h = C[k].h + (C[k + 1].h - C[k].h) * t;
+      return { pos: [x, z], t: C[k].t, half: sr.half, y: () => h };
+    };
+    front = kart ? 8 : 10; // margen antes de donde se une a la pista
+    avail = L - 3;
+    if (startRoads.length > 1) warnings.push("Hay más de una recta de largada aparte: la grilla va en la primera.");
+  } else {
+    gridAt = (d) => {
+      const k = ((back(d) % n) + n) % n;
+      return { pos: pts[k], t: tans[k], half: halfA[k], y: (x, z) => bh(k, x, z) };
+    };
+    front = kart ? 6 : 10;
+    // recta disponible detrás de la largada: hasta la primera curva cerrada
+    const Rmin = kart ? 40 : 150;
+    let m = 0;
+    for (let q = 1; q < n * 0.45; q++) {
+      const k = ((si - q) % n + n) % n;
+      if (Math.abs(curvS[k]) > 1 / Rmin) break;
+      m = q * SPACING;
+    }
+    avail = m;
+  }
+  const step = kart ? 3 : 8; // autos: uno cada 8 m (como F1; la FIA pide mínimo 6 m) · karting: cada 3 m (6 m en la misma columna, CIK-FIA)
+  const fit = Math.max(0, Math.floor((avail - front - 3) / step) + 1);
+  const slots = Math.max(2, Math.min(p.gridSlots, fit));
+  if (slots < p.gridSlots)
+    warnings.push(`Entran ${slots} cajones de largada en la ${sr ? "recta de largada" : "recta antes de la largada"} (pediste ${p.gridSlots}). Puse ${slots}, y los boxes quedan en la misma cantidad.${sr ? " Alargá la recta de largada para tener más." : " Mové la largada a una recta más larga o dibujá una recta de largada aparte."}`);
+  const colOff = Math.min(2.0, gridAt(front).half * 0.45); // karting: centro de cada columna
+  for (let g = 0; g < slots; g++) {
+    const dist = front + g * step;
+    const G = gridAt(dist);
+    const lat = (g % 2 === 0 ? pole : -pole) * (kart ? colOff : G.half * 0.45);
+    const l = leftOf(G.t);
+    const px = G.pos[0] + l[0] * lat, pz = G.pos[1] + l[1] * lat;
+    dummies.push({ kind: "dummy", name: `AC_START_${g}`, matrix: dummyMatrix([px, G.y(px, pz) + 0.5, pz], G.t) });
     if (p.gridBoxes !== false) {
       // cajón: línea de adelante y dos rayitas hacia atrás (como en los autódromos)
-      const t = tans[k], l = leftOf(t);
+      const t = G.t;
       const P = (fw: number, lt: number): V3 => {
-        const X = pts[k][0] + t[0] * fw + l[0] * (lat + lt), Z = pts[k][1] + t[1] * fw + l[1] * (lat + lt);
-        return [X, bh(k, X, Z) + 0.025, Z];
+        const X = G.pos[0] + t[0] * fw + l[0] * (lat + lt), Z = G.pos[1] + t[1] * fw + l[1] * (lat + lt);
+        return [X, G.y(X, Z) + 0.025, Z];
       };
       const rect = (f0: number, f1: number, l0: number, l1: number) => {
         const ia = paint.v(...P(f1, l1), 0, 0, [0, 1, 0]), ib = paint.v(...P(f1, l0), 1, 0, [0, 1, 0]);
@@ -896,21 +946,20 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     }
   }
   // karting: doble línea continua a los costados de cada columna, a lo largo de toda la grilla
-  if (kart && p.gridBoxes !== false && p.gridLanes !== false && p.gridSlots > 0) {
-    const iFront = ((back(6 - 1.5) % n) + n) % n, iBack = ((back(6 + (p.gridSlots - 1) * 3 + 1.8) % n) + n) % n;
-    const count = (iFront - iBack + n) % n;
+  if (kart && p.gridBoxes !== false && p.gridLanes !== false && slots > 0) {
+    const d0 = front - 1.5, d1 = front + (slots - 1) * step + 1.8;
     const LW = 0.08, GAP = 0.1; // ancho de cada línea y separación entre las dos
     const lineAt = (latC: number) => {
-      for (let q = 0; q < count; q++) {
-        const k = (iBack + q) % n, j = (k + 1) % n;
-        const Pq = (kk: number, lt: number): V3 => {
-          const l = leftOf(tans[kk]);
-          const X = pts[kk][0] + l[0] * lt, Z = pts[kk][1] + l[1] * lt;
-          return [X, bh(kk, X, Z) + holeDy(X, Z) + 0.025, Z];
+      for (let d = d0; d < d1 - 1e-6; d += 1) {
+        const A = gridAt(d), B = gridAt(Math.min(d1, d + 1));
+        const Pq = (G: GridFrame, lt: number): V3 => {
+          const l = leftOf(G.t);
+          const X = G.pos[0] + l[0] * lt, Z = G.pos[1] + l[1] * lt;
+          return [X, G.y(X, Z) + holeDy(X, Z) + 0.025, Z];
         };
         paint.quad(
-          paint.v(...Pq(k, latC - LW / 2), 0, 0, [0, 1, 0]), paint.v(...Pq(k, latC + LW / 2), 1, 0, [0, 1, 0]),
-          paint.v(...Pq(j, latC - LW / 2), 0, 1, [0, 1, 0]), paint.v(...Pq(j, latC + LW / 2), 1, 1, [0, 1, 0]),
+          paint.v(...Pq(B, latC - LW / 2), 0, 0, [0, 1, 0]), paint.v(...Pq(B, latC + LW / 2), 1, 0, [0, 1, 0]),
+          paint.v(...Pq(A, latC - LW / 2), 0, 1, [0, 1, 0]), paint.v(...Pq(A, latC + LW / 2), 1, 1, [0, 1, 0]),
           [0, 1, 0]
         );
       }
@@ -1009,16 +1058,16 @@ export function buildTrack(controlLatLng: LatLng[], dem: HeightSampler, p: Build
     for (const lane of lanes) {
       let last: V2 | null = null;
       for (const c of lane) {
-        if (g >= p.gridSlots) break;
+        if (g >= slots) break;
         if (last && Math.hypot(c.x - last[0], c.z - last[1]) < 10) continue;
         dummies.push({ kind: "dummy", name: `AC_PIT_${g++}`, matrix: dummyMatrix([c.x, c.h + 0.5, c.z], c.t) });
         last = [c.x, c.z];
       }
     }
-    if (g < p.gridSlots) warnings.push(`En la calle de boxes entran ${g} boxes (pediste ${p.gridSlots}). Alargala o corré el limitador para tener más.`);
+    if (g < slots) warnings.push(`En la calle de boxes entran ${g} boxes (hacen falta ${slots}). Alargala o corré el limitador para tener más.`);
   }
-  for (let g = 0; g < p.gridSlots && !hasPits; g++) {
-    const dist = 10 + p.gridSlots * 8 + 10 + g * 8;
+  for (let g = 0; g < slots && !hasPits; g++) {
+    const dist = 10 + slots * 8 + 10 + g * 8;
     const k = ((back(dist) % n) + n) % n;
     const lat = (g % 2 === 0 ? 1 : -1) * halfA[k] * 0.45;
     dummies.push({ kind: "dummy", name: `AC_PIT_${g}`, matrix: dummyMatrix(at(k, lat, 0.5), tans[k]) });

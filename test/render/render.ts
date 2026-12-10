@@ -33,6 +33,7 @@ const deco: any[] = [
   { id: "sh3", kind: "point", type: "shed", ...onT(-15, -32), yaw: null, seed: 3, size: 3 },
   { id: "amb", kind: "point", type: "ambulance", ...onT(-60, -13), yaw: null, seed: 4 },
   { id: "res", kind: "point", type: "rescue", ...onT(-68, -13), yaw: null, seed: 5 },
+  { id: "sr", kind: "path", type: "startroad", pts: [onT(-150, 40), onT(-60, 40), onT(-20, 20), onT(0, 8)], width: 12 },
   { id: "cr", kind: "wall", type: "carrow", pts: [onT(-130, -20), onT(-95, -20)] },
   { id: "pp", kind: "wall", type: "crowdrow", pts: [onT(-130, -11), onT(-100, -11)] },
   { id: "wd", kind: "linear", type: "width", f0: 0.55, f1: 0.75, side: 0, offset: 0, width: 20 },
@@ -41,7 +42,7 @@ const deco: any[] = [
   { id: "cl", kind: "linear", type: "centerline", f0: 0.3, f1: 0.45, side: 0, offset: 0 },
   { id: "n", kind: "linear", type: "noline", f0: 0.03, f1: 0.08, side: 0, offset: 7 },
 ];
-const params = { ...DEFAULT_PARAMS, kerbRadius: 400, kerbHeight: 0, centerLine: "none", grassRough: 2, gridType: "kart", gridSlots: 12, kerbColors: ["#1565c0", "#ffffff"], tireColors: ["#1e4fd8", "#f2f2f2"] } as any;
+const params = { ...DEFAULT_PARAMS, kerbRadius: 400, kerbHeight: 0, centerLine: "none", grassRough: 2, gridType: "car", gridSlots: 30, kerbColors: ["#1565c0", "#ffffff"], tireColors: ["#1e4fd8", "#f2f2f2"] } as any;
 const b = buildTrack(ctrl, new FunctionDem(() => 10), params, deco);
 const q = new URLSearchParams(location.search);
 const v = (k: string, d: number[]) => (q.get(k) ?? d.join(",")).split(",").map(Number);
